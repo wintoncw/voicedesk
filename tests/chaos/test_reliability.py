@@ -378,9 +378,7 @@ class TestDoubleBookingChaos:
         db_url = f"postgresql+asyncpg://{user}:{password}@{host}:{port}/{dbname}"
 
         engine = create_async_engine(db_url)
-        async_session_factory = sessionmaker(
-            engine, class_=AsyncSession, expire_on_commit=False
-        )
+        async_session_factory = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
         starts_at = datetime.fromisoformat(test_data["starts_at"])
         success_count = 0

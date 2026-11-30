@@ -250,8 +250,10 @@ class TestWebhookEndpoint:
         )
 
         assert response.status_code == 401
-        assert "tolerance" in response.json()["detail"]["message"].lower() or \
-               "replay" in response.json()["detail"]["message"].lower()
+        assert (
+            "tolerance" in response.json()["detail"]["message"].lower()
+            or "replay" in response.json()["detail"]["message"].lower()
+        )
 
     async def test_valid_signature(self, async_client: AsyncClient) -> None:
         """Test webhook with valid ElevenLabs signature is accepted."""

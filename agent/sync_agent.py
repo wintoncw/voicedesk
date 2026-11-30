@@ -210,9 +210,7 @@ def build_agent() -> AgentType:
             )
             .property(
                 "preferred_language",
-                Schema.string()
-                .describe("Preferred language (e.g., 'en', 'zh')")
-                .optional(),
+                Schema.string().describe("Preferred language (e.g., 'en', 'zh')").optional(),
             )
         )
         .header("X-API-Key", Header.secret("voicedesk_api_key"))

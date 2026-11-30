@@ -123,9 +123,7 @@ async def create_booking(
     # Derive idempotency key from conversation context if not provided
     effective_key = idempotency_key
     if not effective_key and conversation_id:
-        effective_key = _derive_idempotency_key(
-            conversation_id, request.staff_id, starts_at
-        )
+        effective_key = _derive_idempotency_key(conversation_id, request.staff_id, starts_at)
         logger.debug(
             "derived_idempotency_key",
             conversation_id=conversation_id,

@@ -386,7 +386,6 @@ class LiveEvaluator:
         )
 
 
-
 async def run_evaluation(
     mode: RunMode,
     scenarios: list[EvalScenario] | None = None,

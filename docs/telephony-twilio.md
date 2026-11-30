@@ -129,12 +129,13 @@ When using Twilio webhooks, validate request signatures for security:
 ```python
 from twilio.request_validator import RequestValidator
 
+
 def validate_twilio_request(request):
     validator = RequestValidator(settings.twilio_auth_token)
-    
+
     # Get the signature from the header
     signature = request.headers.get("X-Twilio-Signature", "")
-    
+
     # Validate
     return validator.validate(
         uri=str(request.url),

@@ -115,9 +115,7 @@ class BookingService:
         for booking in existing_bookings:
             staff_bookings[booking.staff_id].append((booking.starts_at, booking.ends_at))
 
-        def slot_overlaps(
-            staff_id: str, slot_start: datetime, slot_end: datetime
-        ) -> bool:
+        def slot_overlaps(staff_id: str, slot_start: datetime, slot_end: datetime) -> bool:
             """Check if a slot overlaps with any existing booking for this staff."""
             for booked_start, booked_end in staff_bookings[staff_id]:
                 # Overlap occurs if: slot_start < booked_end AND slot_end > booked_start
@@ -154,9 +152,8 @@ class BookingService:
                     while slot + timedelta(minutes=service_duration) <= period_end:
                         slot_end = slot + timedelta(minutes=service_duration)
                         # Check both: slot is in future AND doesn't overlap any existing booking
-                        if (
-                            slot > datetime.now(self.tz)
-                            and not slot_overlaps(staff.id, slot, slot_end)
+                        if slot > datetime.now(self.tz) and not slot_overlaps(
+                            staff.id, slot, slot_end
                         ):
                             available.append(
                                 {
