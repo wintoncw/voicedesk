@@ -71,7 +71,7 @@ class TestWebhookEndpoint:
         response = await async_client.post(
             "/webhooks/elevenlabs/post-call",
             json={"conversation_id": "test-123"},
-            headers={"X-ElevenLabs-Signature": "invalid-signature"},
+            headers={"elevenlabs-signature": "invalid-signature"},
         )
 
         assert response.status_code == 401
@@ -87,7 +87,7 @@ class TestWebhookEndpoint:
             "/webhooks/elevenlabs/post-call",
             content=payload_bytes,
             headers={
-                "X-ElevenLabs-Signature": signature,
+                "elevenlabs-signature": signature,
                 "Content-Type": "application/json",
             },
         )
@@ -101,7 +101,7 @@ class TestWebhookEndpoint:
         payload_bytes = json.dumps(payload).encode()
         signature = compute_hmac_signature(payload_bytes, "test-webhook-secret")
         headers = {
-            "X-ElevenLabs-Signature": signature,
+            "elevenlabs-signature": signature,
             "Content-Type": "application/json",
         }
 
