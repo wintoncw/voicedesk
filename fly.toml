@@ -2,7 +2,7 @@
 # https://fly.io/docs/reference/configuration/
 
 app = "voicedesk"
-primary_region = "sjc"  # San Jose, low latency to West Coast
+primary_region = "lhr"  # London Heathrow — low latency for UK callers
 
 [build]
   dockerfile = "Dockerfile"
@@ -47,8 +47,8 @@ primary_region = "sjc"  # San Jose, low latency to West Coast
 
 # Multi-region deployment for global latency (optional)
 # [http_service.regions]
-#   primary = ["sjc"]
-#   secondary = ["iad", "ams"]
+#   primary = ["lhr"]
+#   secondary = ["ams", "iad"]
 
 # Database attachment (if using Fly Postgres)
 # [mounts]

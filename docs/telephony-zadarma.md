@@ -31,7 +31,7 @@ sequenceDiagram
 1. Log in to [Zadarma](https://my.zadarma.com/)
 2. Go to **Services → Virtual phone numbers**
 3. If you don't have a number, purchase one for your desired country
-4. Note your number in E.164 format (e.g., `+14155551234`)
+4. Note your number in E.164 format (e.g., `+442079460000`)
 
 ## Step 2: Configure Zadarma Cloud PBX
 
@@ -75,7 +75,7 @@ You can register the SIP trunk phone number via the ElevenLabs dashboard or API.
    | Field | Value |
    |-------|-------|
    | **Label** | `Zadarma VoiceDesk` (or your preferred name) |
-   | **Phone Number** | Your number in E.164 format (e.g., `+14155551234`) |
+   | **Phone Number** | Your number in E.164 format (e.g., `+442079460000`) |
 
 5. **Inbound Configuration:**
 
@@ -104,7 +104,7 @@ Use the included script to register programmatically:
 ```bash
 # Set environment variables
 export ELEVENLABS_API_KEY="your-api-key"
-export SIP_PHONE_NUMBER="+14155551234"
+export SIP_PHONE_NUMBER="+442079460000"
 export SIP_PHONE_LABEL="Zadarma VoiceDesk"
 export ZADARMA_PBX_EXTENSION="123456-100"
 export ZADARMA_PBX_PASSWORD="your-extension-password"
@@ -122,7 +122,7 @@ curl -X POST "https://api.elevenlabs.io/v1/convai/phone-numbers" \
   -H "Content-Type: application/json" \
   -d '{
     "provider": "sip_trunk",
-    "phone_number": "+14155551234",
+    "phone_number": "+442079460000",
     "label": "Zadarma VoiceDesk",
     "agent_id": "your-agent-id",
     "inbound_trunk_config": {
@@ -158,10 +158,10 @@ Route incoming calls from your Zadarma number to ElevenLabs:
 6. Enter the SIP URI:
 
    ```
-   +14155551234@sip.rtc.elevenlabs.io:5060;transport=tcp
+   +442079460000@sip.rtc.elevenlabs.io:5060;transport=tcp
    ```
 
-   > **Important:** Replace `+14155551234` with your actual phone number in E.164 format.
+   > **Important:** Replace `+442079460000` with your actual phone number in E.164 format.
 
 7. Click **Save**
 
@@ -173,7 +173,7 @@ If you're not using the Zadarma PBX:
 2. Click the gear icon (⚙) next to your number
 3. Open the **External Server** tab
 4. Enable **External Server (SIP URI)**
-5. Enter: `+14155551234@sip.rtc.elevenlabs.io:5060;transport=tcp`
+5. Enter: `+442079460000@sip.rtc.elevenlabs.io:5060;transport=tcp`
 6. Click **Save**
 
 ## Step 6: Configure Incoming Call Routing (PBX)
@@ -223,7 +223,7 @@ Add these to your `.env` file:
 
 ```bash
 # SIP Trunk / Telephony
-SIP_PHONE_NUMBER=+14155551234
+SIP_PHONE_NUMBER=+442079460000
 SIP_PHONE_LABEL=Zadarma VoiceDesk
 ZADARMA_PBX_EXTENSION=123456-100
 ZADARMA_PBX_PASSWORD=your-extension-password
