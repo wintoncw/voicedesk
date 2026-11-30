@@ -156,6 +156,9 @@ async def seed() -> None:
             customers.append(customer)
         logger.info("customers_created", count=len(customers))
 
+        # Flush so the DB assigns primary keys before bookings reference them
+        await db.flush()
+
         # Create some sample bookings
         from app.models import Booking, BookingStatus
 
