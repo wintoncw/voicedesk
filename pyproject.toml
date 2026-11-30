@@ -94,6 +94,7 @@ plugins = ["pydantic.mypy"]
 module = [
     "testcontainers.*",
     "respx.*",
+    "twilio.*",
 ]
 ignore_missing_imports = true
 
