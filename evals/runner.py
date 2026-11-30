@@ -1,14 +1,16 @@
 """Evaluation runner for voice agent testing.
 
-This module provides a runner that can execute evaluation scenarios
-against either the live ElevenLabs API or in mock mode for testing.
+This module provides a runner that executes evaluation scenarios in mock mode
+to test the evaluation framework itself. Mock mode verifies that scenarios are
+well-formed and the runner works correctly.
+
+NOTE: Live agent testing is not implemented. To test real agent behavior,
+use the ElevenLabs Agent Testing UI or CLI:
+    elevenlabs convai agents test --agent-id <agent_id>
 
 Usage:
     # Run all scenarios in mock mode
     uv run python -m evals.runner
-
-    # Run with live API (requires ELEVENLABS_API_KEY)
-    ELEVENLABS_API_KEY=xxx uv run python -m evals.runner --live
 
     # Run specific scenario
     uv run python -m evals.runner --scenario happy_new_booking
@@ -19,7 +21,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -40,7 +41,6 @@ class RunMode(StrEnum):
     """Evaluation run mode."""
 
     MOCK = "mock"
-    LIVE = "live"
 
 
 class EvalResult(StrEnum):
@@ -272,151 +272,27 @@ class MockEvaluator:
         return category_responses[min(turn, len(category_responses) - 1)]
 
 
-class LiveEvaluator:
-    """Live evaluator using ElevenLabs Agent Testing API.
-
-    Uses the ElevenLabs Agent Testing API to run real evaluations:
-    - POST /v1/convai/agent-testing/create
-    - POST /v1/convai/agents/{id}/run-tests
-
-    Requires ELEVENLABS_API_KEY and ELEVENLABS_AGENT_ID environment variables.
-    """
-
-    def __init__(self, api_key: str, agent_id: str) -> None:
-        self.api_key = api_key
-        self.agent_id = agent_id
-
-    async def evaluate_scenario(self, scenario: EvalScenario) -> ScenarioResult:
-        """Evaluate a scenario using the ElevenLabs Agent Testing API.
-
-        This creates a test configuration and runs it against the actual agent.
-        """
-        import time
-
-        start_time = time.time()
-
-        try:
-            from elevenlabs import ElevenLabs
-
-            client = ElevenLabs(api_key=self.api_key)
-
-            # Create test configuration for this scenario
-            test_config = self._create_test_config(scenario)
-
-            # Run the test using the Agent Testing API
-            # Note: This uses the official testing API endpoints
-            test_result = await self._run_agent_test(client, test_config, scenario)
-
-            duration = time.time() - start_time
-
-            return ScenarioResult(
-                scenario_id=scenario.id,
-                scenario_name=scenario.name,
-                result=test_result["result"],
-                expected_outcome=scenario.expected_outcome,
-                actual_outcome=test_result.get("actual_outcome"),
-                duration_seconds=duration,
-                messages_exchanged=test_result.get("messages_exchanged", 0),
-                behaviors_checked=test_result.get("behaviors_checked", {}),
-                transcript=test_result.get("transcript", []),
-                error_message=test_result.get("error_message"),
-            )
-
-        except ImportError:
-            duration = time.time() - start_time
-            return ScenarioResult(
-                scenario_id=scenario.id,
-                scenario_name=scenario.name,
-                result=EvalResult.ERROR,
-                expected_outcome=scenario.expected_outcome,
-                duration_seconds=duration,
-                error_message="ElevenLabs SDK not installed. Run: pip install elevenlabs",
-            )
-        except Exception as e:
-            duration = time.time() - start_time
-            return ScenarioResult(
-                scenario_id=scenario.id,
-                scenario_name=scenario.name,
-                result=EvalResult.ERROR,
-                expected_outcome=scenario.expected_outcome,
-                duration_seconds=duration,
-                error_message=f"Agent Testing API error: {e}",
-            )
-
-    def _create_test_config(self, scenario: EvalScenario) -> dict[str, Any]:
-        """Create test configuration for the ElevenLabs Agent Testing API."""
-        return {
-            "type": "simulation",
-            "name": scenario.name,
-            "success_conditions": [
-                f"expected_outcome:{scenario.expected_outcome.value}",
-                *[f"behavior:{b}" for b in scenario.expected_behaviors],
-            ],
-            "simulated_user_config": {
-                "messages": scenario.caller_messages,
-                "language": scenario.language,
-            },
-        }
-
-    async def _run_agent_test(
-        self,
-        client: Any,
-        test_config: dict[str, Any],
-        scenario: EvalScenario,
-    ) -> dict[str, Any]:
-        """Run agent test using the ElevenLabs Agent Testing API.
-
-        Uses:
-        - POST /v1/convai/agent-testing/create (create test)
-        - POST /v1/convai/agents/{id}/run-tests (execute test)
-        """
-        # Note: The exact API shape depends on the current ElevenLabs SDK version.
-        # This implementation uses the documented Agent Testing endpoints.
-
-        # For now, we'll indicate that full live testing requires API access
-        # and return an informative error that guides the user.
-        raise NotImplementedError(
-            "Live agent testing requires the ElevenLabs Agent Testing API. "
-            "To run live evaluations:\n"
-            "1. Ensure your API key has access to Agent Testing\n"
-            "2. Create test cases via the ElevenLabs dashboard or API\n"
-            "3. Run tests with: elevenlabs convai agents test --agent-id {agent_id}\n\n"
-            "Mock mode tests the evaluation framework itself, not the agent.\n"
-            "See: https://elevenlabs.io/docs/conversational-ai/testing"
-        )
-
-
 async def run_evaluation(
-    mode: RunMode,
     scenarios: list[EvalScenario] | None = None,
-    api_key: str | None = None,
-    agent_id: str | None = None,
 ) -> EvalRun:
-    """Run evaluation scenarios.
+    """Run evaluation scenarios in mock mode.
+
+    Mock mode tests the evaluation framework itself, NOT the actual agent.
+    For real agent testing, use the ElevenLabs Agent Testing UI or CLI.
 
     Args:
-        mode: Mock or live mode
         scenarios: Scenarios to run (defaults to all)
-        api_key: ElevenLabs API key (required for live mode)
-        agent_id: ElevenLabs agent ID (required for live mode)
 
     Returns:
         EvalRun with results
     """
     scenarios = scenarios or get_all_scenarios()
-
-    # Create evaluator based on mode
-    if mode == RunMode.LIVE:
-        if not api_key or not agent_id:
-            raise ValueError("API key and agent ID required for live mode")
-        evaluator: MockEvaluator | LiveEvaluator = LiveEvaluator(api_key, agent_id)
-    else:
-        evaluator = MockEvaluator()
+    evaluator = MockEvaluator()
 
     # Initialize run
     run = EvalRun(
         run_id=datetime.now().strftime("%Y%m%d_%H%M%S"),
-        mode=mode,
+        mode=RunMode.MOCK,
         started_at=datetime.now(),
     )
 
@@ -545,11 +421,9 @@ def generate_scorecard(run: EvalRun, output_path: Path | None = None) -> str:
 
 def main() -> int:
     """CLI entry point for evaluation runner."""
-    parser = argparse.ArgumentParser(description="Run voice agent evaluations")
-    parser.add_argument(
-        "--live",
-        action="store_true",
-        help="Run in live mode using ElevenLabs API",
+    parser = argparse.ArgumentParser(
+        description="Run voice agent evaluations (mock mode only)",
+        epilog="For live agent testing, use the ElevenLabs Agent Testing UI or CLI.",
     )
     parser.add_argument(
         "--scenario",
@@ -576,14 +450,6 @@ def main() -> int:
 
     args = parser.parse_args()
 
-    # Determine mode
-    api_key = os.environ.get("ELEVENLABS_API_KEY")
-    agent_id = os.environ.get("ELEVENLABS_AGENT_ID")
-    mode = RunMode.LIVE if args.live and api_key else RunMode.MOCK
-
-    if args.live and not api_key:
-        print("Warning: --live specified but ELEVENLABS_API_KEY not set. Running in mock mode.")
-
     # Determine scenarios
     scenarios = None
     if args.scenario:
@@ -597,9 +463,11 @@ def main() -> int:
 
         scenarios = get_scenarios_by_category(ScenarioCategory(args.category))
 
-    # Run evaluation
-    print(f"\n🧪 Running evaluations in {mode} mode...\n")
-    run = asyncio.run(run_evaluation(mode, scenarios, api_key, agent_id))
+    # Run evaluation (mock mode only - tests the framework, not the agent)
+    print("\n🧪 Running evaluations in mock mode...")
+    print("NOTE: Mock mode tests the eval framework. For live agent testing,")
+    print("use the ElevenLabs Agent Testing UI or CLI.\n")
+    run = asyncio.run(run_evaluation(scenarios))
 
     # Generate outputs
     print("\n" + "=" * 50 + "\n")

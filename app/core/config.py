@@ -70,6 +70,7 @@ class Settings(BaseSettings):
 
     # Security
     api_secret_key: str = "change-me-in-production"
+    admin_api_key: str = ""  # Separate key for admin endpoints (falls back to api_secret_key)
 
     # ElevenLabs
     elevenlabs_api_key: str = ""
@@ -84,6 +85,7 @@ class Settings(BaseSettings):
     sip_phone_number: str = ""  # E.164 format, e.g., +14155551234
     sip_phone_label: str = ""  # Human-readable label for the number
     sip_inbound_allowed_ips: str = ""  # Comma-separated CIDR blocks (optional)
+    staff_transfer_number: str = "+15551234567"  # Staff line for SIP REFER transfers
 
     # Zadarma-specific (for outbound calls via ElevenLabs)
     zadarma_pbx_extension: str = ""  # e.g., "123456-100"
@@ -135,9 +137,11 @@ class Settings(BaseSettings):
             )
 
         if errors:
+            # Raise a plain ValueError listing only field names, NOT their values
+            # to prevent accidentally logging secrets on startup failure
             raise ValueError(
                 f"Security configuration errors in {self.app_env}:\n- " + "\n- ".join(errors)
-            )
+            ) from None
 
         return self
 

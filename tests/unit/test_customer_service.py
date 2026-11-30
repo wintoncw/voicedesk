@@ -30,6 +30,21 @@ class TestPhoneNormalization:
         assert normalize_phone("415-555-1234") == "+14155551234"
         assert normalize_phone("415.555.1234") == "+14155551234"
 
+    def test_normalize_uk_number(self) -> None:
+        """Test normalizing UK phone number."""
+        assert normalize_phone("+44 20 7946 0958") == "+442079460958"
+        assert normalize_phone("442079460958") == "+442079460958"
+
+    def test_normalize_china_number(self) -> None:
+        """Test normalizing China phone number."""
+        assert normalize_phone("+86 138 0013 8000") == "+8613800138000"
+        assert normalize_phone("8613800138000") == "+8613800138000"
+
+    def test_normalize_e164_passthrough(self) -> None:
+        """Test that E.164 format passes through unchanged."""
+        assert normalize_phone("+14155551234") == "+14155551234"
+        assert normalize_phone("+442079460958") == "+442079460958"
+
 
 class TestCustomerLookup:
     """Tests for customer lookup."""

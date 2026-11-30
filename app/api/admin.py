@@ -21,13 +21,13 @@ from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002 - needed at runti
 
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
-from app.core.security import verify_api_key
+from app.core.security import verify_admin_key
 from app.models import CallLog, CallOutcome
 
 router = APIRouter(
     prefix="/admin",
     tags=["admin"],
-    dependencies=[Depends(verify_api_key)],
+    dependencies=[Depends(verify_admin_key)],
 )
 
 

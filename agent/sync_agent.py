@@ -57,7 +57,7 @@ def build_agent() -> AgentType:
         Agent object ready for push() or validate()
     """
     from elevenlabs.agent_builder import Agent
-    from elevenlabs.agent_tools import Header, Schema, SystemTool, Tool
+    from elevenlabs.agent_tools import Destination, Header, Schema, SystemTool, Tool
 
     base_url = get_webhook_base_url()
 
@@ -72,9 +72,7 @@ def build_agent() -> AgentType:
         .get(f"{base_url}/customers/lookup")
         .query_param(
             "phone",
-            Schema.string()
-            .from_variable("system__caller_id")
-            .describe("The caller's phone number (automatically provided from caller ID)"),
+            Schema.string().from_variable("system__caller_id"),
         )
         .header("X-API-Key", Header.secret("voicedesk_api_key"))
         .assign("customer_id", "customer.id")
@@ -200,9 +198,7 @@ def build_agent() -> AgentType:
             )
             .property(
                 "phone",
-                Schema.string()
-                .from_variable("system__caller_id")
-                .describe("The caller's phone number (automatically provided)"),
+                Schema.string().from_variable("system__caller_id"),
             )
             .property(
                 "email",
@@ -299,9 +295,11 @@ Transfer when:
             # Enable automatic language detection (English and Chinese)
             SystemTool.language_detection(),
             # SIP REFER transfer to staff line
-            # The transfer number is configured in the ElevenLabs dashboard
-            # under Phone Numbers → SIP Trunk → Transfer settings
-            SystemTool.transfer_to_number(),
+            SystemTool.transfer_to_number().transfer(
+                "caller asks for a person, billing, medical questions, or is frustrated",
+                Destination.phone(settings.staff_transfer_number),
+                transfer_type="sip_refer",
+            ),
         ],
         conversation_config={
             "turn": {

@@ -6,14 +6,6 @@ on:
     - cron: "0 3 * * *"
   workflow_dispatch:
     inputs:
-      mode:
-        description: "Evaluation mode"
-        required: true
-        default: "mock"
-        type: choice
-        options:
-          - mock
-          - live
       scenario:
         description: "Specific scenario ID (optional)"
         required: false
@@ -24,7 +16,7 @@ env:
 
 jobs:
   evaluate:
-    name: Run Evaluations
+    name: Run Evaluations (Mock Mode)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,33 +32,9 @@ jobs:
       - name: Install dependencies
         run: uv sync --all-extras
 
-      - name: Determine run mode
-        id: mode
-        run: |
-          # For scheduled runs, check if secrets are available
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            if [ -n "${{ secrets.ELEVENLABS_API_KEY }}" ]; then
-              echo "mode=live" >> $GITHUB_OUTPUT
-              echo "Running in LIVE mode (secrets available)"
-            else
-              echo "mode=mock" >> $GITHUB_OUTPUT
-              echo "Running in MOCK mode (no secrets)"
-            fi
-          else
-            # For manual runs, use the input
-            echo "mode=${{ github.event.inputs.mode || 'mock' }}" >> $GITHUB_OUTPUT
-          fi
-
       - name: Run evaluations
-        env:
-          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
-          ELEVENLABS_AGENT_ID: ${{ secrets.ELEVENLABS_AGENT_ID }}
         run: |
           ARGS="--output evals/scorecard.md --json"
-          
-          if [ "${{ steps.mode.outputs.mode }}" = "live" ]; then
-            ARGS="$ARGS --live"
-          fi
           
           if [ -n "${{ github.event.inputs.scenario }}" ]; then
             ARGS="$ARGS --scenario ${{ github.event.inputs.scenario }}"

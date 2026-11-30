@@ -142,4 +142,39 @@ def verify_elevenlabs_signature(
     return True, ""
 
 
+def verify_admin_key(
+    x_api_key: Annotated[str | None, Header()] = None,
+    settings: Settings = Depends(get_settings),
+) -> str:
+    """Verify the admin API key from request headers.
+
+    Uses a separate ADMIN_API_KEY if configured, otherwise falls back
+    to the main API_SECRET_KEY. This allows restricting admin access
+    to a different key than what's stored in the agent's tool headers.
+    """
+    if x_api_key is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={
+                "error": "authentication_required",
+                "message": "Missing X-API-Key header",
+            },
+        )
+
+    # Use admin key if configured, otherwise fall back to main key
+    expected_key = settings.admin_api_key or settings.api_secret_key
+
+    if not secrets.compare_digest(x_api_key, expected_key):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={
+                "error": "invalid_api_key",
+                "message": "Invalid API key",
+            },
+        )
+
+    return x_api_key
+
+
 ApiKeyDep = Annotated[str, Depends(verify_api_key)]
+AdminKeyDep = Annotated[str, Depends(verify_admin_key)]

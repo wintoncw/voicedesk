@@ -1,10 +1,11 @@
 """Booking API endpoints."""
 
+import uuid
 from datetime import datetime
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import (
@@ -22,6 +23,33 @@ from app.services.booking_service import BookingService
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
 logger = get_logger(__name__)
+
+
+def validate_uuid(value: str, field_name: str = "id") -> str:
+    """Validate that a string is a valid UUID.
+
+    Args:
+        value: The string to validate
+        field_name: Name of the field for error message
+
+    Returns:
+        The validated UUID string
+
+    Raises:
+        HTTPException: 422 if invalid UUID format
+    """
+    try:
+        uuid.UUID(value)
+        return value
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "error": "invalid_uuid",
+                "message": f"Invalid UUID format for {field_name}",
+                "spoken": f"I couldn't find that {field_name}. Could you please confirm the details?",
+            },
+        ) from None
 
 
 def _booking_to_response(booking: Any) -> BookingResponse:
@@ -151,11 +179,12 @@ async def create_booking(
 
 @router.get("/{booking_id}", response_model=BookingResponse)
 async def get_booking(
-    booking_id: str,
+    booking_id: Annotated[str, Path(description="Booking UUID")],
     _api_key: ApiKeyDep,
     db: AsyncSession = Depends(get_db),
 ) -> BookingResponse:
     """Get a booking by ID."""
+    validate_uuid(booking_id, "booking")
     service = BookingService(db)
     booking = await service.get_booking(booking_id)
     return _booking_to_response(booking)
@@ -163,7 +192,7 @@ async def get_booking(
 
 @router.patch("/{booking_id}", response_model=BookingResponse)
 async def reschedule_booking(
-    booking_id: str,
+    booking_id: Annotated[str, Path(description="Booking UUID")],
     request: BookingReschedule,
     _api_key: ApiKeyDep,
     db: AsyncSession = Depends(get_db),
@@ -173,6 +202,7 @@ async def reschedule_booking(
 
     Changes the appointment time and optionally the staff member.
     """
+    validate_uuid(booking_id, "booking")
     tz = ZoneInfo(settings.business_timezone)
 
     new_starts_at = request.new_starts_at
@@ -193,7 +223,7 @@ async def reschedule_booking(
 
 @router.delete("/{booking_id}", response_model=BookingResponse)
 async def cancel_booking(
-    booking_id: str,
+    booking_id: Annotated[str, Path(description="Booking UUID")],
     _api_key: ApiKeyDep,
     db: AsyncSession = Depends(get_db),
     reason: str | None = Query(None, description="Cancellation reason"),
@@ -202,6 +232,7 @@ async def cancel_booking(
 
     Marks the booking as cancelled. The slot becomes available again.
     """
+    validate_uuid(booking_id, "booking")
     service = BookingService(db)
     booking = await service.cancel_booking(booking_id, reason=reason)
 

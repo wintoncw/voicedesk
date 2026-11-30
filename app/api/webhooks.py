@@ -326,11 +326,13 @@ def _extract_tool_calls(data: dict[str, Any]) -> list[dict[str, Any]]:
         turn_tool_results = turn.get("tool_results", [])
 
         # Build a map of tool_id -> result
+        # ElevenLabs uses tool_id or request_id for the tool identifier
+        # and result_value for the result
         results_map: dict[str, Any] = {}
         for tr in turn_tool_results:
-            tool_id = tr.get("tool_call_id")
+            tool_id = tr.get("tool_id") or tr.get("request_id")
             if tool_id:
-                results_map[tool_id] = tr.get("result")
+                results_map[tool_id] = tr.get("result_value")
 
         for tc in turn_tool_calls:
             tool_id = tc.get("tool_id")

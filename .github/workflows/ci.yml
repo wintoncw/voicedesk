@@ -53,6 +53,9 @@ jobs:
       - name: Run mypy
         run: uv run mypy app agent
 
+      - name: Validate agent config
+        run: uv run python -m agent.sync_agent --validate
+
   test:
     name: Test
     runs-on: ubuntu-latest

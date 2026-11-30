@@ -211,6 +211,9 @@ async def attach_to_agent(document_id: str, agent_id: str | None = None) -> None
     Note:
         This updates the agent's knowledge base configuration to include
         the specified document. The document must already exist.
+
+        Uses the real API shape: prompt.knowledge_base is an array of:
+        [{type: "file", name: "...", id: "...", usage_mode: "auto"}]
     """
     agent_id = agent_id or settings.elevenlabs_agent_id
 
@@ -218,23 +221,40 @@ async def attach_to_agent(document_id: str, agent_id: str | None = None) -> None
         raise ValueError("Agent ID is required (set ELEVENLABS_AGENT_ID or pass --agent-id)")
 
     async with get_client() as client:
-        # First, get the current agent config
+        # First, get the document details to get its name
+        doc_response = await client.get(
+            f"{ELEVENLABS_API_BASE}/convai/knowledge-base/{document_id}"
+        )
+        doc_response.raise_for_status()
+        doc_info: dict[str, Any] = doc_response.json()
+        doc_name = doc_info.get("name", document_id)
+
+        # Get the current agent config
         response = await client.get(f"{ELEVENLABS_API_BASE}/convai/agents/{agent_id}")
         response.raise_for_status()
         agent_config: dict[str, Any] = response.json()
 
-        # Get current knowledge base document IDs
+        # Get current knowledge base entries
+        # The real API uses prompt.knowledge_base as an array of objects
         conversation_config = agent_config.get("conversation_config", {})
         agent_settings = conversation_config.get("agent", {})
         prompt_config = agent_settings.get("prompt", {})
-        current_kb_ids: list[str] = prompt_config.get("knowledge_base_document_ids", [])
+        current_kb: list[dict[str, Any]] = prompt_config.get("knowledge_base", [])
 
-        # Add the new document if not already attached
-        if document_id in current_kb_ids:
+        # Check if already attached
+        current_ids = {kb.get("id") for kb in current_kb}
+        if document_id in current_ids:
             logger.info("document_already_attached", document_id=document_id, agent_id=agent_id)
             return
 
-        new_kb_ids = [*current_kb_ids, document_id]
+        # Add the new document
+        new_kb_entry = {
+            "type": "file",
+            "name": doc_name,
+            "id": document_id,
+            "usage_mode": "auto",
+        }
+        new_kb = [*current_kb, new_kb_entry]
 
         # Update the agent
         update_response = await client.patch(
@@ -243,7 +263,7 @@ async def attach_to_agent(document_id: str, agent_id: str | None = None) -> None
                 "conversation_config": {
                     "agent": {
                         "prompt": {
-                            "knowledge_base_document_ids": new_kb_ids,
+                            "knowledge_base": new_kb,
                         }
                     }
                 }
@@ -255,7 +275,7 @@ async def attach_to_agent(document_id: str, agent_id: str | None = None) -> None
             "document_attached",
             document_id=document_id,
             agent_id=agent_id,
-            total_documents=len(new_kb_ids),
+            total_documents=len(new_kb),
         )
 
 

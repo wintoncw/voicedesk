@@ -140,8 +140,8 @@ voicedesk/
 │   │   ├── test_api_bookings.py
 │   │   ├── test_auth.py
 │   │   └── test_webhooks.py
-│   ├── chaos/                    # Reliability tests (no database)
-│   │   └── test_reliability.py   # Retry, timeout, fallback tests
+│   ├── chaos/                    # Reliability tests
+│   │   └── test_reliability.py   # Retry, concurrent booking race tests
 │   └── conftest.py               # pytest fixtures
 │
 ├── alembic/                      # Database Migrations
@@ -303,17 +303,16 @@ The project includes 15 evaluation scenarios testing various caller situations:
 Run evaluations:
 
 ```bash
-# Mock mode (no API key required)
+# Run all scenarios (mock mode - tests the eval framework)
 uv run python -m evals.runner
-
-# Live mode (requires ELEVENLABS_API_KEY)
-ELEVENLABS_API_KEY=xxx uv run python -m evals.runner --live
 
 # Specific scenario
 uv run python -m evals.runner --scenario angry_caller
 ```
 
-Nightly evaluations run automatically via GitHub Actions (see `.github/workflows/evals.yml`).
+Mock mode tests the evaluation framework itself, NOT the actual agent. For live agent testing, use the ElevenLabs Agent Testing UI or CLI.
+
+Nightly evaluation framework tests run via GitHub Actions (see `.github/workflows/evals.yml`).
 
 ## Development
 
@@ -365,7 +364,7 @@ The primary path uses ElevenLabs' native SIP trunk with Zadarma. Twilio is kept 
 
 ### Why Mock Mode for Evaluations?
 
-Running evaluations in CI without API keys allows testing the evaluation framework itself. Live mode is used in nightly runs when secrets are configured.
+The evaluation runner tests the framework itself (scenario parsing, scorecard generation) without requiring API keys. For testing actual agent behavior, use the ElevenLabs Agent Testing UI or CLI directly.
 
 ### Why Structured Errors with "spoken" Field?
 
@@ -388,7 +387,7 @@ Voice agents can't show JSON to callers. Each error includes a human-friendly "s
 
 4. **Soft Launch** (2 weeks):
    - Route overflow calls to AI
-   - Monitor transcripts in admin dashboard
+   - Monitor transcripts via Admin API
    - Gather feedback and iterate
 
 5. **Full Rollout**:

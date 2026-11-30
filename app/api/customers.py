@@ -1,11 +1,13 @@
 """Customer API endpoints."""
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import CustomerCreate, CustomerCreateResponse, CustomerLookupResponse
 from app.core.database import get_db
 from app.core.logging import get_logger
+from app.core.masking import mask_phone
 from app.core.security import ApiKeyDep
 from app.services.customer_service import CustomerService
 
@@ -33,7 +35,7 @@ async def lookup_customer(
 
     logger.info(
         "customer_lookup_success",
-        phone=phone,
+        phone=mask_phone(phone),
         customer_id=customer.id,
     )
 
@@ -54,18 +56,32 @@ async def create_customer(
     Returns the created customer information.
     """
     service = CustomerService(db)
-    customer = await service.create_customer(
-        name=request.name,
-        phone=request.phone,
-        email=request.email,
-        preferred_language=request.preferred_language,
-        notes=request.notes,
-    )
+    try:
+        customer = await service.create_customer(
+            name=request.name,
+            phone=request.phone,
+            email=request.email,
+            preferred_language=request.preferred_language,
+            notes=request.notes,
+        )
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        logger.info("customer_duplicate_phone", phone=mask_phone(request.phone))
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "error": "duplicate_phone",
+                "message": "A customer with this phone number already exists",
+                "spoken": "It looks like you already have an account with us. "
+                "Let me look that up for you.",
+            },
+        ) from None
 
     logger.info(
         "customer_created",
         customer_id=customer.id,
-        phone=request.phone,
+        phone=mask_phone(request.phone),
     )
 
     return CustomerCreateResponse(

@@ -8,22 +8,53 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import CustomerNotFoundError
 from app.core.logging import get_logger
+from app.core.masking import mask_phone
 from app.models import Customer
 
 logger = get_logger(__name__)
 
 
 def normalize_phone(phone: str) -> str:
-    """Normalize phone number to E.164-ish format.
+    """Normalize phone number to E.164 format.
 
-    Removes all non-digit characters and ensures consistent format.
+    Accepts various input formats and normalizes to E.164 (+<country><number>).
+    For ambiguous 10-digit numbers, assumes US (+1).
+
+    Examples:
+        "415-555-1234" -> "+14155551234" (US assumed)
+        "+44 20 7946 0958" -> "+442079460958" (UK)
+        "86 138 0013 8000" -> "+8613800138000" (China)
+        "1-415-555-1234" -> "+14155551234" (US explicit)
     """
-    digits = re.sub(r"\D", "", phone)
+    # Remove all non-digit characters except leading +
+    if phone.startswith("+"):
+        digits = "+" + re.sub(r"\D", "", phone[1:])
+    else:
+        digits = re.sub(r"\D", "", phone)
 
+    # If already starts with +, return as-is (already E.164)
+    if digits.startswith("+"):
+        return digits
+
+    # Handle country codes embedded in the number
+    # US/Canada: 1 + 10 digits
+    if len(digits) == 11 and digits.startswith("1"):
+        return "+" + digits
+
+    # UK: 44 + 10 digits
+    if len(digits) == 12 and digits.startswith("44"):
+        return "+" + digits
+
+    # China: 86 + 11 digits
+    if len(digits) == 13 and digits.startswith("86"):
+        return "+" + digits
+
+    # 10-digit number: assume US
     if len(digits) == 10:
-        digits = "1" + digits
+        return "+1" + digits
 
-    return "+" + digits if not digits.startswith("+") else digits
+    # For other formats, just add + prefix
+    return "+" + digits
 
 
 class CustomerService:
@@ -56,10 +87,10 @@ class CustomerService:
             customer = result.scalars().first()
 
         if not customer:
-            logger.info("customer_not_found", phone=phone, normalized=normalized)
+            logger.info("customer_not_found", phone=mask_phone(normalized))
             raise CustomerNotFoundError(phone)
 
-        logger.info("customer_found", customer_id=customer.id, phone=phone)
+        logger.info("customer_found", customer_id=customer.id, phone=mask_phone(phone))
         return customer
 
     async def get_customer_summary(self, customer: Customer) -> dict[str, Any]:
@@ -112,6 +143,6 @@ class CustomerService:
         self.db.add(customer)
         await self.db.flush()
 
-        logger.info("customer_created", customer_id=customer.id, phone=normalized_phone)
+        logger.info("customer_created", customer_id=customer.id, phone=mask_phone(normalized_phone))
 
         return customer

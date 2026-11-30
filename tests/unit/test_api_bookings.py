@@ -186,3 +186,53 @@ class TestCancelBookingEndpoint:
 
         assert response.status_code == 200
         assert response.json()["status"] == "cancelled"
+
+
+class TestInvalidUUID:
+    """Tests for invalid UUID handling."""
+
+    async def test_get_booking_invalid_uuid(
+        self,
+        async_client: AsyncClient,
+        auth_headers: dict[str, str],
+    ) -> None:
+        """Test that invalid UUID returns 422, not 500."""
+        response = await async_client.get(
+            "/bookings/not-a-valid-uuid",
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422
+        data = response.json()
+        assert data["detail"]["error"] == "invalid_uuid"
+        assert "spoken" in data["detail"]
+
+    async def test_reschedule_invalid_uuid(
+        self,
+        async_client: AsyncClient,
+        auth_headers: dict[str, str],
+        future_datetime: datetime,
+    ) -> None:
+        """Test that invalid UUID on reschedule returns 422."""
+        response = await async_client.patch(
+            "/bookings/invalid-uuid-here",
+            json={"new_starts_at": future_datetime.isoformat()},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422
+        assert response.json()["detail"]["error"] == "invalid_uuid"
+
+    async def test_cancel_invalid_uuid(
+        self,
+        async_client: AsyncClient,
+        auth_headers: dict[str, str],
+    ) -> None:
+        """Test that invalid UUID on cancel returns 422."""
+        response = await async_client.delete(
+            "/bookings/xyz123",
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422
+        assert response.json()["detail"]["error"] == "invalid_uuid"
