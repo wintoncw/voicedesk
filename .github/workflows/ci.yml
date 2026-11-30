@@ -143,3 +143,122 @@ jobs:
           tags: voicedesk:test
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  seed-smoke:
+    name: Seed Smoke Test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # Match docker-compose.yml; btree_gist is enabled by migration 001
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: voicedesk
+          POSTGRES_PASSWORD: voicedesk
+          POSTGRES_DB: voicedesk_seed
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: voicedesk
+      POSTGRES_PASSWORD: voicedesk
+      POSTGRES_DB: voicedesk_seed
+      APP_ENV: development
+      API_SECRET_KEY: ci-seed-smoke-dummy-key-not-a-secret
+      ELEVENLABS_WEBHOOK_SECRET: ci-seed-smoke-webhook-dummy
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        run: uv python install ${{ env.PYTHON_VERSION }}
+
+      - name: Install dependencies
+        run: uv sync --all-extras
+
+      - name: Run migrations
+        run: uv run alembic upgrade head
+
+      - name: Seed database
+        run: uv run python scripts/seed.py
+
+      - name: Assert seed counts and booking FKs
+        run: |
+          uv run python - <<'PY'
+          import asyncio
+          from sqlalchemy import func, select, text
+          from app.core.database import get_db_context
+          from app.models import Booking, Customer, Service, Staff
+
+          async def main() -> None:
+              async with get_db_context() as db:
+                  services = (await db.execute(select(func.count()).select_from(Service))).scalar_one()
+                  staff = (await db.execute(select(func.count()).select_from(Staff))).scalar_one()
+                  customers = (await db.execute(select(func.count()).select_from(Customer))).scalar_one()
+                  bookings = (await db.execute(select(func.count()).select_from(Booking))).scalar_one()
+
+                  assert services == 5, f"expected 5 services, got {services}"
+                  assert staff == 3, f"expected 3 staff, got {staff}"
+                  assert customers == 4, f"expected 4 customers, got {customers}"
+                  assert bookings == 3, f"expected 3 bookings, got {bookings}"
+
+                  null_fks = (
+                      await db.execute(
+                          text(
+                              """
+                              SELECT COUNT(*) FROM bookings
+                              WHERE customer_id IS NULL
+                                 OR service_id IS NULL
+                                 OR staff_id IS NULL
+                              """
+                          )
+                      )
+                  ).scalar_one()
+                  assert null_fks == 0, f"bookings with null FKs: {null_fks}"
+
+                  print(
+                      f"OK: services={services} staff={staff} "
+                      f"customers={customers} bookings={bookings} null_fks={null_fks}"
+                  )
+
+          asyncio.run(main())
+          PY
+
+      - name: Re-run seed (idempotency check)
+        run: |
+          uv run python scripts/seed.py
+          uv run python - <<'PY'
+          import asyncio
+          from sqlalchemy import func, select
+          from app.core.database import get_db_context
+          from app.models import Booking, Customer, Service, Staff
+
+          async def main() -> None:
+              async with get_db_context() as db:
+                  services = (await db.execute(select(func.count()).select_from(Service))).scalar_one()
+                  staff = (await db.execute(select(func.count()).select_from(Staff))).scalar_one()
+                  customers = (await db.execute(select(func.count()).select_from(Customer))).scalar_one()
+                  bookings = (await db.execute(select(func.count()).select_from(Booking))).scalar_one()
+                  assert (services, staff, customers, bookings) == (5, 3, 4, 3), (
+                      f"seed not idempotent: {(services, staff, customers, bookings)}"
+                  )
+                  print("OK: second seed left counts unchanged")
+
+          asyncio.run(main())
+          PY
+
+      - name: Downgrade and re-upgrade migrations
+        run: |
+          uv run alembic downgrade base
+          uv run alembic upgrade head
