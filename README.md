@@ -1,8 +1,17 @@
 # VoiceDesk
 
-Voice AI receptionist built on [ElevenLabs Agents](https://elevenlabs.io/conversational-ai), designed for service businesses like clinics and salons.
+Voice AI receptionist built on [ElevenLabs Conversational AI](https://elevenlabs.io/conversational-ai), designed for service businesses like clinics and salons.
 
-A caller rings your phone number (via Zadarma or any SIP provider), which routes through ElevenLabs' SIP trunk to an AI receptionist. The agent can check availability, book appointments, reschedule or cancel existing bookings, answer FAQs, and hand off to human staff when needed.
+A caller rings your phone number (via Zadarma SIP or Twilio), which routes to an ElevenLabs AI agent. The agent can check availability, book appointments, reschedule or cancel existing bookings, answer FAQs from a knowledge base, and hand off to human staff when needed.
+
+## Problem
+
+Medical offices, salons, and service businesses spend significant staff time on phone calls for routine tasks:
+- Booking, rescheduling, and canceling appointments
+- Answering common questions (hours, services, pricing)
+- Looking up customer information
+
+This project demonstrates a voice AI receptionist that handles these calls 24/7, reducing staff workload while maintaining a natural, helpful phone experience.
 
 ## Architecture
 
@@ -12,22 +21,28 @@ flowchart TB
         Caller[📞 Caller]
         SIP[Zadarma SIP / PBX]
         ElevenLabs[ElevenLabs Agents<br/>SIP Trunk]
+        KB[Knowledge Base<br/>RAG]
     end
 
     subgraph VoiceDesk["VoiceDesk API"]
-        API[FastAPI]
+        API[FastAPI<br/>+ Middleware]
         BookingService[Booking Service]
         CustomerService[Customer Service]
+        WebhookHandler[Webhook Handler]
+        AdminAPI[Admin API]
         DB[(PostgreSQL)]
     end
 
     Caller -->|Calls +1-XXX-XXX-XXXX| SIP
     SIP -->|SIP INVITE to<br/>sip.rtc.elevenlabs.io| ElevenLabs
     ElevenLabs -->|Tool webhooks| API
-    ElevenLabs -->|Post-call webhook| API
+    ElevenLabs -->|Post-call webhook| WebhookHandler
+    ElevenLabs -.->|FAQ queries| KB
 
     API --> BookingService
     API --> CustomerService
+    WebhookHandler --> DB
+    AdminAPI --> DB
     BookingService --> DB
     CustomerService --> DB
 
@@ -52,17 +67,109 @@ flowchart TB
 4. **VoiceDesk API** processes tool calls (booking, lookup, etc.) via webhooks
 5. **Post-call webhook** delivers conversation transcript for CRM write-back
 
-See [docs/telephony-zadarma.md](docs/telephony-zadarma.md) for detailed setup instructions.
+See [docs/telephony-zadarma.md](docs/telephony-zadarma.md) for Zadarma setup, or [docs/telephony-twilio.md](docs/telephony-twilio.md) for Twilio as an alternative.
 
 ## Features
 
 - **Booking Management**: Check availability, create, reschedule, and cancel appointments
 - **Customer Lookup**: Identify callers by phone number and retrieve their history
+- **Knowledge Base**: RAG-powered FAQ responses using ElevenLabs Knowledge Base
+- **Multi-language**: Supports English and Mandarin Chinese with auto-detection
 - **Idempotent Operations**: Safe retry handling with idempotency keys
-- **Double-Booking Prevention**: Database-level exclusion constraint prevents conflicts
-- **Structured Errors**: JSON responses include "spoken" text for the agent to say
-- **HMAC Webhooks**: Secure post-call data ingestion with signature verification
-- **Human Handoff**: Transfer to staff when needed
+- **Double-Booking Prevention**: PostgreSQL exclusion constraint prevents conflicts
+- **Structured Errors**: JSON responses include "spoken" text for natural agent responses
+- **HMAC Webhooks**: Secure post-call data ingestion with SDK signature verification
+- **Human Handoff**: Transfer to staff when AI can't help or caller requests it
+- **Reliability**: Automatic retries with tenacity, timeouts, latency logging
+- **Observability**: OpenTelemetry tracing, structured logging, admin dashboard
+- **Rate Limiting**: In-memory sliding window rate limiter with headers
+
+## Module Map
+
+```
+voicedesk/
+├── app/                          # FastAPI Application
+│   ├── api/                      # HTTP Endpoints
+│   │   ├── bookings.py           # Booking CRUD (GET/POST/PATCH/DELETE)
+│   │   ├── customers.py          # Customer lookup by phone
+│   │   ├── handoff.py            # Human handoff requests
+│   │   ├── health.py             # /healthz endpoint
+│   │   ├── admin.py              # Admin dashboard API
+│   │   ├── webhooks.py           # ElevenLabs post-call webhooks
+│   │   ├── router.py             # Route aggregation
+│   │   └── schemas.py            # Pydantic request/response models
+│   │
+│   ├── core/                     # Cross-Cutting Concerns
+│   │   ├── config.py             # Pydantic Settings from env vars
+│   │   ├── database.py           # SQLAlchemy async engine + session
+│   │   ├── exceptions.py         # Structured errors with spoken messages
+│   │   ├── logging.py            # structlog JSON logging
+│   │   ├── security.py           # API key + HMAC verification
+│   │   ├── middleware.py         # Latency logging + request IDs
+│   │   ├── reliability.py        # Retry decorators + timeouts
+│   │   ├── rate_limit.py         # Sliding window rate limiter
+│   │   ├── telemetry.py          # OpenTelemetry setup (optional)
+│   │   └── twilio_validation.py  # Twilio signature validation (optional)
+│   │
+│   ├── models/                   # SQLAlchemy ORM Models
+│   │   ├── booking.py            # Booking with exclusion constraint
+│   │   ├── call_log.py           # Call transcripts and outcomes
+│   │   ├── customer.py           # Customer profiles
+│   │   ├── service.py            # Services offered
+│   │   └── staff.py              # Staff/providers
+│   │
+│   ├── services/                 # Business Logic Layer
+│   │   ├── booking_service.py    # Availability, create, reschedule, cancel
+│   │   └── customer_service.py   # Lookup, summary, phone normalization
+│   │
+│   └── main.py                   # App factory + exception handlers
+│
+├── agent/                        # ElevenLabs Agent Configuration
+│   ├── sync_agent.py             # Agent-as-code definition (SDK)
+│   ├── knowledge_base.py         # KB document management CLI
+│   └── register_sip_number.py    # SIP trunk phone number registration
+│
+├── evals/                        # Evaluation Framework
+│   ├── scenarios.py              # 15 test scenarios
+│   ├── runner.py                 # Mock + live evaluation runner
+│   └── scorecard.md              # Latest evaluation results
+│
+├── tests/                        # Test Suite
+│   ├── unit/                     # Unit tests (require database)
+│   │   ├── test_booking_service.py
+│   │   ├── test_customer_service.py
+│   │   ├── test_api_bookings.py
+│   │   ├── test_auth.py
+│   │   └── test_webhooks.py
+│   ├── chaos/                    # Reliability tests (no database)
+│   │   └── test_reliability.py   # Retry, timeout, fallback tests
+│   └── conftest.py               # pytest fixtures
+│
+├── alembic/                      # Database Migrations
+│   └── versions/
+│       └── 001_initial_schema.py
+│
+├── docs/                         # Documentation
+│   ├── telephony-zadarma.md      # Zadarma SIP setup guide
+│   ├── telephony-twilio.md       # Twilio alternative setup
+│   ├── knowledge-base/           # FAQ content for RAG
+│   │   └── clinic-faq.md
+│   └── demo-script.md            # 2-minute demo walkthrough
+│
+├── scripts/
+│   └── seed.py                   # Sample data for development
+│
+├── .github/workflows/
+│   ├── ci.yml                    # Lint, typecheck, test, security
+│   └── evals.yml                 # Nightly evaluation runs
+│
+├── fly.toml                      # Fly.io deployment config
+├── Dockerfile                    # Multi-stage container build
+├── docker-compose.yml            # Local development stack
+├── pyproject.toml                # Dependencies + tool config
+├── Makefile                      # Developer commands
+└── .env.example                  # Configuration template
+```
 
 ## Quick Start
 
@@ -76,7 +183,6 @@ See [docs/telephony-zadarma.md](docs/telephony-zadarma.md) for detailed setup in
 ### Option 1: Docker Compose (Recommended)
 
 ```bash
-# Clone and start
 git clone https://github.com/wintoncw/voicedesk.git
 cd voicedesk
 
@@ -96,25 +202,18 @@ curl http://localhost:8000/healthz
 ### Option 2: Local Development
 
 ```bash
-# Clone
 git clone https://github.com/wintoncw/voicedesk.git
 cd voicedesk
 
-# Install dependencies
+# Install dependencies (including dev)
 uv sync --all-extras
 
 # Configure environment
 cp .env.example .env
 # Edit .env with your database credentials
 
-# Start PostgreSQL (if not running)
-# macOS: brew services start postgresql@16
-# Linux: sudo systemctl start postgresql
-
-# Create database
+# Create database and run migrations
 createdb voicedesk
-
-# Run migrations
 make migrate
 
 # Seed sample data
@@ -143,15 +242,13 @@ The API will be available at `http://localhost:8000`. Interactive docs at `/docs
 | `ELEVENLABS_AGENT_ID` | ElevenLabs agent ID | |
 | `ELEVENLABS_WEBHOOK_SECRET` | Secret for webhook HMAC | |
 | `SIP_PHONE_NUMBER` | Phone number in E.164 format | |
-| `SIP_PHONE_LABEL` | Human-readable label for number | |
-| `SIP_INBOUND_ALLOWED_IPS` | Comma-separated CIDRs for allowlisting | |
-| `ZADARMA_PBX_EXTENSION` | Zadarma PBX extension (e.g., 123456-100) | |
-| `ZADARMA_PBX_PASSWORD` | Zadarma PBX extension password | |
-| `TWILIO_*` | Optional Twilio config (see .env.example) | |
+| `ZADARMA_PBX_EXTENSION` | Zadarma PBX extension | |
+| `TWILIO_ACCOUNT_SID` | Twilio SID (optional) | |
+| `TWILIO_AUTH_TOKEN` | Twilio auth token (optional) | |
 | `BUSINESS_NAME` | Name for voice prompts | `VoiceDesk Demo Clinic` |
 | `BUSINESS_TIMEZONE` | Timezone for scheduling | `America/Los_Angeles` |
 | `SLOT_DURATION_MINUTES` | Default slot duration | `30` |
-| `BOOKING_WINDOW_DAYS` | Days ahead for booking | `14` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OpenTelemetry collector | (disabled) |
 
 ## API Endpoints
 
@@ -167,11 +264,23 @@ The API will be available at `http://localhost:8000`. Interactive docs at `/docs
 | `GET` | `/customers/lookup?phone=` | Look up customer by phone |
 | `POST` | `/handoff` | Request human handoff |
 
+### Admin Endpoints (require `X-API-Key` header)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/admin/calls` | List calls with pagination/filters |
+| `GET` | `/admin/calls/{id}` | Get call details with transcript |
+| `GET` | `/admin/calls/{id}/transcript` | Get transcript only |
+| `GET` | `/admin/stats` | Aggregate statistics |
+| `GET` | `/admin/outcomes` | List possible outcomes |
+
 ### Webhook Endpoints (require HMAC signature)
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `POST` | `/webhooks/elevenlabs/post-call` | Receive post-call data |
+| `POST` | `/webhooks/elevenlabs/audio` | Receive call audio |
+| `POST` | `/webhooks/elevenlabs/failure` | Receive failure notifications |
 
 ### Health Check
 
@@ -179,95 +288,119 @@ The API will be available at `http://localhost:8000`. Interactive docs at `/docs
 |--------|----------|-------------|
 | `GET` | `/healthz` | Health check (no auth) |
 
+## Evaluations
+
+The project includes 15 evaluation scenarios testing various caller situations:
+
+| Category | Scenarios |
+|----------|-----------|
+| Happy Path | New booking, reschedule, cancel, inquiry |
+| Error Handling | Angry caller, ambiguous date, unclear service |
+| Policy | Out-of-hours, same-day urgent, late cancel |
+| Handoff | Billing question, medical advice |
+| Language | Mandarin Chinese caller |
+| Edge Cases | System down, double booking attempt |
+
+Run evaluations:
+
+```bash
+# Mock mode (no API key required)
+uv run python -m evals.runner
+
+# Live mode (requires ELEVENLABS_API_KEY)
+ELEVENLABS_API_KEY=xxx uv run python -m evals.runner --live
+
+# Specific scenario
+uv run python -m evals.runner --scenario angry_caller
+```
+
+Nightly evaluations run automatically via GitHub Actions (see `.github/workflows/evals.yml`).
+
 ## Development
 
 ```bash
-# Install all dependencies (including dev)
-make install
-
-# Run linters
-make lint
-
-# Run type checker
-make typecheck
-
-# Run tests
-make test
-
-# Run tests with coverage
-make test-cov
-
-# Format code
-make format
-
-# Full CI pipeline
-make ci
+make install      # Install all dependencies
+make dev          # Start dev server
+make test         # Run tests
+make lint         # Run ruff linter
+make typecheck    # Run mypy
+make format       # Format code
+make ci           # Full CI pipeline
 ```
 
-## Project Structure
+## Deployment
 
-```
-voicedesk/
-├── app/                    # FastAPI application
-│   ├── api/               # API endpoints
-│   │   ├── bookings.py    # Booking CRUD
-│   │   ├── customers.py   # Customer lookup
-│   │   ├── handoff.py     # Human handoff
-│   │   ├── health.py      # Health check
-│   │   ├── schemas.py     # Pydantic models
-│   │   └── webhooks.py    # ElevenLabs webhooks
-│   ├── core/              # Core utilities
-│   │   ├── config.py      # Settings
-│   │   ├── database.py    # SQLAlchemy setup
-│   │   ├── exceptions.py  # Structured errors
-│   │   ├── logging.py     # structlog config
-│   │   └── security.py    # Auth helpers
-│   ├── models/            # SQLAlchemy models
-│   │   ├── booking.py     # Booking with overlap constraint
-│   │   ├── call_log.py    # Call transcripts
-│   │   ├── customer.py    # Customer records
-│   │   ├── service.py     # Services offered
-│   │   └── staff.py       # Staff/providers
-│   ├── services/          # Business logic
-│   │   ├── booking_service.py
-│   │   └── customer_service.py
-│   └── main.py            # App entry point
-├── agent/                  # ElevenLabs agent config
-│   ├── agent_config.py    # Agent definition as code
-│   └── register_sip_number.py  # SIP trunk registration
-├── alembic/               # Database migrations
-│   └── versions/
-├── evals/                 # Evaluation scenarios (Day 7)
-├── tests/                 # pytest tests
-│   ├── unit/
-│   └── integration/
-├── scripts/               # Utility scripts
-│   └── seed.py           # Sample data
-├── docs/                  # Documentation
-│   └── telephony-zadarma.md  # Zadarma SIP setup guide
-├── Dockerfile
-├── docker-compose.yml
-├── Makefile
-└── pyproject.toml
+### Fly.io
+
+```bash
+# Install Fly CLI
+curl -L https://fly.io/install.sh | sh
+
+# Deploy
+fly launch
+fly secrets set POSTGRES_HOST=... API_SECRET_KEY=...
+fly deploy
 ```
 
-## Roadmap
+### Environment Checklist
 
-This project follows a 10-day build plan for the ElevenLabs FDE application:
+- [ ] Set all required env vars in production
+- [ ] Configure ELEVENLABS_WEBHOOK_SECRET for HMAC
+- [ ] Set up PostgreSQL with proper credentials
+- [ ] Enable HTTPS (automatic on Fly.io)
+- [ ] Configure rate limits for production traffic
 
-| Day | Work | Status |
-|-----|------|--------|
-| 1-2 | Foundation: FastAPI, Postgres, booking API, CI | ✅ Done |
-| 3 | ElevenLabs agent and tool sync | 🔲 Next |
-| 4 | Zadarma SIP integration, Knowledge Base RAG, handoff | 🔲 |
-| 5 | Post-call webhook with HMAC, CRM write-back | 🔲 |
-| 6 | Reliability: timeouts, retries, spoken errors | 🔲 |
-| 7 | 15 eval scenarios, scorecard, nightly CI | 🔲 |
-| 8 | OpenTelemetry traces, admin dashboard | 🔲 |
-| 9 | Deploy: secrets, webhook signatures, rate limits | 🔲 |
-| 10 | README polish, demo video, eval scorecard | 🔲 |
+## Trade-offs & Design Decisions
 
-**Optional Week 2**: Outbound reminder calls, custom LLM integration.
+### Why PostgreSQL Exclusion Constraint for Double-Booking?
+
+Application-level checks have race conditions. PostgreSQL's `EXCLUDE USING gist` constraint provides atomic, database-level enforcement of non-overlapping time ranges per staff member.
+
+### Why In-Memory Rate Limiting?
+
+For single-instance deployments, in-memory rate limiting is simple and effective. For multi-instance production, swap to Redis-backed rate limiting. The interface (`RateLimiter`) is designed for easy substitution.
+
+### Why Optional Twilio?
+
+The primary path uses ElevenLabs' native SIP trunk with Zadarma. Twilio is kept as an optional dependency for teams already using it, but is not required.
+
+### Why Mock Mode for Evaluations?
+
+Running evaluations in CI without API keys allows testing the evaluation framework itself. Live mode is used in nightly runs when secrets are configured.
+
+### Why Structured Errors with "spoken" Field?
+
+Voice agents can't show JSON to callers. Each error includes a human-friendly "spoken" message for the agent to read aloud, maintaining a good user experience even during errors.
+
+## How I'd Roll This Out for a Customer
+
+1. **Discovery Call**: Understand their current phone workflow, peak hours, common caller requests, and integration needs (calendar, CRM).
+
+2. **Pilot Setup** (1-2 days):
+   - Deploy VoiceDesk instance
+   - Configure phone number routing
+   - Seed their services, staff, and hours
+   - Upload FAQ content to Knowledge Base
+
+3. **Testing** (1 week):
+   - Internal testing with staff
+   - Run evaluation scenarios
+   - Tune agent prompts for their terminology
+
+4. **Soft Launch** (2 weeks):
+   - Route overflow calls to AI
+   - Monitor transcripts in admin dashboard
+   - Gather feedback and iterate
+
+5. **Full Rollout**:
+   - Gradually increase AI-handled call percentage
+   - Set up alerts on handoff rate and errors
+   - Weekly review of outcomes and missed intents
+
+6. **Ongoing**:
+   - Monthly review of evaluation scores
+   - Knowledge base updates for new questions
+   - Feature expansion (outbound reminders, waitlist)
 
 ## License
 
