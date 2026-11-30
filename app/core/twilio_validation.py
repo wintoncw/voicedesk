@@ -67,7 +67,7 @@ async def verify_twilio_signature(request: Request) -> bool:
         return True
 
     try:
-        from twilio.request_validator import RequestValidator
+        from twilio.request_validator import RequestValidator  # type: ignore[import-untyped]
 
         validator = RequestValidator(auth_token)
     except ImportError:
@@ -144,7 +144,7 @@ def create_twilio_client() -> Any:
         return None
 
     try:
-        from twilio.rest import Client
+        from twilio.rest import Client  # type: ignore[import-untyped]
 
         return Client(account_sid, auth_token)
     except ImportError:

@@ -20,7 +20,7 @@ depends_on: Union[str, Sequence[str], None] = None
 def upgrade() -> None:
     op.add_column(
         "call_logs",
-        sa.Column("elevenlabs_agent_id", sa.String(100), nullable=True, index=True),
+        sa.Column("elevenlabs_agent_id", sa.String(100), nullable=True),
     )
     op.create_index(
         "ix_call_logs_elevenlabs_agent_id",
