@@ -48,6 +48,11 @@ def create_app() -> FastAPI:
 
     add_reliability_middleware(app)
 
+    # Set up OpenTelemetry if configured
+    from app.core.telemetry import setup_telemetry
+
+    setup_telemetry(app)
+
     app.include_router(api_router)
 
     @app.exception_handler(VoiceDeskError)
