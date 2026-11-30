@@ -39,6 +39,10 @@ curl -s http://localhost:8000/bookings/availability \
 > "When a caller wants to book, the agent creates a booking with conflict protection."
 
 ```bash
+# Pick a weekday within BOOKING_WINDOW_DAYS and opening hours.
+# Use +00:00 in winter (GMT) or +01:00 in summer (BST).
+# Example: next Tuesday 10:00 London time —
+#   starts_at=$(date -u -d 'next Tuesday 10:00' +%Y-%m-%dT%H:%M:%S+00:00)  # GNU date
 curl -s -X POST http://localhost:8000/bookings \
   -H "X-API-Key: voicedesk-demo-key" \
   -H "Content-Type: application/json" \
@@ -46,7 +50,7 @@ curl -s -X POST http://localhost:8000/bookings \
     "customer_id": "<customer-id>",
     "service_id": "<service-id>",
     "staff_id": "<staff-id>",
-    "starts_at": "2026-01-15T10:00:00+00:00"
+    "starts_at": "<future-date>T10:00:00+00:00"
   }' | jq '.'
 ```
 
@@ -69,6 +73,7 @@ curl -s "http://localhost:8000/customers/lookup?phone=%2B442079460001" \
 > "If a caller asks for an unavailable time, the agent gets a speakable error."
 
 ```bash
+# Reuse the same future starts_at as the successful booking above to demo conflict
 curl -s -X POST http://localhost:8000/bookings \
   -H "X-API-Key: voicedesk-demo-key" \
   -H "Content-Type: application/json" \
@@ -76,7 +81,7 @@ curl -s -X POST http://localhost:8000/bookings \
     "customer_id": "<customer-id>",
     "service_id": "<service-id>",
     "staff_id": "<staff-id>",
-    "starts_at": "2026-01-15T10:00:00+00:00"
+    "starts_at": "<future-date>T10:00:00+00:00"
   }' | jq '.spoken'
 ```
 

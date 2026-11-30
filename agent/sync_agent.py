@@ -281,7 +281,7 @@ Transfer when:
 - Caller seems frustrated or upset
 - Request is outside your capabilities
 """,
-        first_message=f"Good morning, thank you for calling {settings.business_name}. "
+        first_message=f"Hello, thank you for calling {settings.business_name}. "
         "How can I help you today?",
         language="en",
         llm="gpt-4o-mini",
