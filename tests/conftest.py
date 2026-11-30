@@ -1,11 +1,13 @@
 """Pytest configuration and fixtures."""
 
+import asyncio
 from collections.abc import AsyncGenerator
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
+import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -32,14 +34,23 @@ def get_test_settings() -> Settings:
 
 
 @pytest.fixture(scope="session")
+def event_loop() -> asyncio.AbstractEventLoop:  # type: ignore[misc]
+    """Create a session-scoped event loop."""
+    policy = asyncio.get_event_loop_policy()
+    loop = policy.new_event_loop()
+    yield loop
+    loop.close()
+
+
+@pytest.fixture(scope="session")
 def settings() -> Settings:
     """Test settings fixture."""
     return get_test_settings()
 
 
-@pytest.fixture
+@pytest_asyncio.fixture(scope="session")
 async def async_engine(settings: Settings) -> AsyncGenerator[Any, None]:
-    """Create async database engine for tests."""
+    """Create async database engine for tests (session-scoped)."""
     engine = create_async_engine(
         settings.database_url,
         echo=False,
@@ -57,7 +68,7 @@ async def async_engine(settings: Settings) -> AsyncGenerator[Any, None]:
     await engine.dispose()
 
 
-@pytest.fixture
+@pytest_asyncio.fixture(scope="function")
 async def db_session(async_engine: Any) -> AsyncGenerator[AsyncSession, None]:
     """Create database session for tests."""
     session_maker = async_sessionmaker(
@@ -67,12 +78,12 @@ async def db_session(async_engine: Any) -> AsyncGenerator[AsyncSession, None]:
         autoflush=False,
     )
 
-    async with session_maker() as session:
+    async with session_maker() as session, session.begin():
         yield session
         await session.rollback()
 
 
-@pytest.fixture
+@pytest_asyncio.fixture(scope="function")
 async def async_client(
     db_session: AsyncSession,
     settings: Settings,
@@ -89,7 +100,7 @@ async def async_client(
     app.dependency_overrides[get_settings] = override_get_settings
 
     async with AsyncClient(
-        transport=ASGITransport(app=app),  # type: ignore[arg-type]
+        transport=ASGITransport(app=app),
         base_url="http://test",
     ) as ac:
         yield ac
@@ -109,7 +120,7 @@ def auth_headers(api_key: str) -> dict[str, str]:
     return {"X-API-Key": api_key}
 
 
-@pytest.fixture
+@pytest_asyncio.fixture(scope="function")
 async def sample_customer(db_session: AsyncSession) -> Customer:
     """Create a sample customer."""
     customer = Customer(
@@ -123,7 +134,7 @@ async def sample_customer(db_session: AsyncSession) -> Customer:
     return customer
 
 
-@pytest.fixture
+@pytest_asyncio.fixture(scope="function")
 async def sample_service(db_session: AsyncSession) -> Service:
     """Create a sample service."""
     service = Service(
@@ -138,7 +149,7 @@ async def sample_service(db_session: AsyncSession) -> Service:
     return service
 
 
-@pytest.fixture
+@pytest_asyncio.fixture(scope="function")
 async def sample_staff(db_session: AsyncSession) -> Staff:
     """Create a sample staff member."""
     staff = Staff(
