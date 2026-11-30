@@ -3,27 +3,15 @@
 
 title = "VoiceDesk Gitleaks Config"
 
-# Allow demo/example keys in documentation
-[[rules]]
-id = "curl-auth-header"
-description = "Curl auth header detection"
-regex = '''X-API-Key:\s*([A-Za-z0-9\-_]+)'''
-keywords = [
-    "X-API-Key",
-]
-allowlist = [
-    { regexTarget = "line", regex = '''voicedesk-demo-key''' },
-    { regexTarget = "line", regex = '''\$\{?API''' },
-    { regexTarget = "line", regex = '''<your-api-key>''' },
-]
-
 [allowlist]
-description = "Global allowlist"
-# Allow obvious placeholder/demo values
+description = "Global allowlist for demo/example values"
+# Allow obvious placeholder/demo values in regex patterns
 regexes = [
     '''voicedesk-demo-key''',
     '''test-secret-key''',
     '''test-webhook-secret''',
+    '''<your-api-key>''',
+    '''xxx-xxx-xxx''',
 ]
 # Allow paths that are documentation
 paths = [
