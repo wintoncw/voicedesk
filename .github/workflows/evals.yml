@@ -1,0 +1,112 @@
+name: Nightly Evaluations
+
+on:
+  schedule:
+    # Run at 3:00 AM UTC every night
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Evaluation mode"
+        required: true
+        default: "mock"
+        type: choice
+        options:
+          - mock
+          - live
+      scenario:
+        description: "Specific scenario ID (optional)"
+        required: false
+        type: string
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  evaluate:
+    name: Run Evaluations
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        run: uv python install ${{ env.PYTHON_VERSION }}
+
+      - name: Install dependencies
+        run: uv sync --all-extras
+
+      - name: Determine run mode
+        id: mode
+        run: |
+          # For scheduled runs, check if secrets are available
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            if [ -n "${{ secrets.ELEVENLABS_API_KEY }}" ]; then
+              echo "mode=live" >> $GITHUB_OUTPUT
+              echo "Running in LIVE mode (secrets available)"
+            else
+              echo "mode=mock" >> $GITHUB_OUTPUT
+              echo "Running in MOCK mode (no secrets)"
+            fi
+          else
+            # For manual runs, use the input
+            echo "mode=${{ github.event.inputs.mode || 'mock' }}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Run evaluations
+        env:
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          ELEVENLABS_AGENT_ID: ${{ secrets.ELEVENLABS_AGENT_ID }}
+        run: |
+          ARGS="--output evals/scorecard.md --json"
+          
+          if [ "${{ steps.mode.outputs.mode }}" = "live" ]; then
+            ARGS="$ARGS --live"
+          fi
+          
+          if [ -n "${{ github.event.inputs.scenario }}" ]; then
+            ARGS="$ARGS --scenario ${{ github.event.inputs.scenario }}"
+          fi
+          
+          uv run python -m evals.runner $ARGS
+
+      - name: Upload scorecard
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-scorecard-${{ github.run_id }}
+          path: |
+            evals/scorecard.md
+            evals/scorecard.json
+          retention-days: 30
+
+      - name: Check for failures
+        run: |
+          if [ -f evals/scorecard.json ]; then
+            # Extract pass rate and check threshold
+            PASS_RATE=$(cat evals/scorecard.json | python -c "import json,sys; d=json.load(sys.stdin); print(d['summary']['pass_rate'])")
+            echo "Pass rate: $PASS_RATE"
+            
+            # Fail if pass rate is below 80%
+            RATE_NUM=$(echo $PASS_RATE | tr -d '%')
+            if [ $(echo "$RATE_NUM < 80" | bc -l) -eq 1 ]; then
+              echo "::error::Evaluation pass rate ($PASS_RATE) is below 80% threshold"
+              exit 1
+            fi
+          fi
+
+      - name: Post summary
+        if: always()
+        run: |
+          if [ -f evals/scorecard.md ]; then
+            echo "## Evaluation Results" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            cat evals/scorecard.md >> $GITHUB_STEP_SUMMARY
+          else
+            echo "## Evaluation Results" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "No scorecard generated - check logs for errors" >> $GITHUB_STEP_SUMMARY
+          fi
