@@ -48,6 +48,7 @@ class TestCreateCustomer:
 
         assert response.status_code == 409
         data = response.json()
+        # HTTPException from endpoint returns detail wrapper
         assert data["detail"]["error"] == "duplicate_phone"
         assert "spoken" in data["detail"]
 
@@ -87,4 +88,5 @@ class TestLookupCustomer:
 
         assert response.status_code == 404
         data = response.json()
-        assert "spoken" in data["detail"]
+        # VoiceDeskError returns content directly, not wrapped in "detail"
+        assert "spoken" in data

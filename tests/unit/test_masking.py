@@ -8,7 +8,9 @@ class TestPhoneMasking:
 
     def test_mask_e164_phone(self) -> None:
         """Test masking E.164 format phone number."""
-        assert mask_phone("+14155551234") == "+1*****1234"
+        # +14155551234 is 12 chars: +1 (2) + 415555 (6) + 1234 (4)
+        # We keep first 2 and last 4, mask middle 6
+        assert mask_phone("+14155551234") == "+1******1234"
 
     def test_mask_formatted_phone(self) -> None:
         """Test masking formatted phone number."""

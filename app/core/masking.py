@@ -7,7 +7,7 @@ def mask_phone(phone: str | None) -> str:
     """Mask a phone number for logging, keeping only last 4 digits.
 
     Examples:
-        "+14155551234" -> "+1*******1234"
+        "+14155551234" -> "+1******1234"
         "415-555-1234" -> "***-***-1234"
         None -> "<none>"
     """
