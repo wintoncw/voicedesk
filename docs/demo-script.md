@@ -46,7 +46,7 @@ curl -s -X POST http://localhost:8000/bookings \
     "customer_id": "<customer-id>",
     "service_id": "<service-id>",
     "staff_id": "<staff-id>",
-    "starts_at": "2024-01-15T10:00:00-08:00"
+    "starts_at": "2026-01-15T10:00:00+00:00"
   }' | jq '.'
 ```
 
@@ -57,7 +57,8 @@ curl -s -X POST http://localhost:8000/bookings \
 > "The agent identifies callers by phone number."
 
 ```bash
-curl -s "http://localhost:8000/customers/lookup?phone=+14155551234" \
+# URL-encode + as %2B in the query string
+curl -s "http://localhost:8000/customers/lookup?phone=%2B442079460001" \
   -H "X-API-Key: voicedesk-demo-key" | jq '.'
 ```
 
@@ -75,7 +76,7 @@ curl -s -X POST http://localhost:8000/bookings \
     "customer_id": "<customer-id>",
     "service_id": "<service-id>",
     "staff_id": "<staff-id>",
-    "starts_at": "2024-01-15T10:00:00-08:00"
+    "starts_at": "2026-01-15T10:00:00+00:00"
   }' | jq '.spoken'
 ```
 

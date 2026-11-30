@@ -88,30 +88,32 @@ STAFF = [
     },
 ]
 
+# Ofcom UK drama-range numbers (not assigned to real subscribers):
+# geographic +44 20 7946 0xxx, mobile +44 7700 900xxx
 CUSTOMERS = [
     {
-        "phone": "+14155551234",
+        "phone": "+442079460001",
         "name": "John Smith",
         "email": "john.smith@example.com",
         "preferred_language": "en",
         "notes": "Prefers morning appointments",
     },
     {
-        "phone": "+14155555678",
+        "phone": "+442079460002",
         "name": "Maria Garcia",
         "email": "maria.garcia@example.com",
         "preferred_language": "en",
         "notes": "Spanish speaking, allergic to penicillin",
     },
     {
-        "phone": "+14155559012",
+        "phone": "+447700900123",
         "name": "Wei Zhang",
         "email": "wei.zhang@example.com",
         "preferred_language": "zh",
         "notes": "Mandarin preferred, works evenings",
     },
     {
-        "phone": "+14155553456",
+        "phone": "+447700900456",
         "name": "Emily Johnson",
         "email": "emily.johnson@example.com",
         "preferred_language": "en",

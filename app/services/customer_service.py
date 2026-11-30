@@ -22,9 +22,10 @@ def normalize_phone(phone: str, default_region: str | None = None) -> str:
     Accepts various input formats. Local numbers without a country code
     are interpreted using DEFAULT_PHONE_REGION (or the provided region).
 
-    Examples (DEFAULT_PHONE_REGION=US):
-        "415-555-1234" -> "+14155551234"
-        "+44 20 7946 0958" -> "+442079460958"
+    Examples (DEFAULT_PHONE_REGION=GB):
+        "020 7946 0958" -> "+442079460958"
+        "07700 900123" -> "+447700900123"
+        "+1 415 555 1234" -> "+14155551234"
 
     Examples (DEFAULT_PHONE_REGION=HK):
         "9123 4567" -> "+85291234567"

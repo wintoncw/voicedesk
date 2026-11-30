@@ -8,11 +8,11 @@ Usage:
     python -m agent.register_sip_number
 
     # Or with explicit parameters
-    python -m agent.register_sip_number --phone=+14155551234 --label="My Number"
+    python -m agent.register_sip_number --phone=+442079460000 --label="My Number"
 
 Environment Variables:
     ELEVENLABS_API_KEY: Required. ElevenLabs API key.
-    SIP_PHONE_NUMBER: Phone number in E.164 format (e.g., +14155551234)
+    SIP_PHONE_NUMBER: Phone number in E.164 format (e.g., +442079460000)
     SIP_PHONE_LABEL: Human-readable label for the number
     SIP_INBOUND_ALLOWED_IPS: Comma-separated CIDR blocks for IP allowlisting
     ZADARMA_PBX_EXTENSION: PBX extension for outbound calls (e.g., 123456-100)
@@ -222,11 +222,11 @@ Examples:
     python -m agent.register_sip_number
 
     # With explicit parameters
-    python -m agent.register_sip_number --phone=+14155551234 --label="My Number"
+    python -m agent.register_sip_number --phone=+442079460000 --label="My Number"
 
     # With Zadarma outbound configuration
     python -m agent.register_sip_number \\
-        --phone=+14155551234 \\
+        --phone=+442079460000 \\
         --label="Zadarma VoiceDesk" \\
         --outbound-address=pbx.zadarma.com \\
         --outbound-username=123456-100 \\

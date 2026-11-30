@@ -87,7 +87,7 @@ class CustomerCreate(BaseModel):
     """Request to create a new customer."""
 
     name: str = Field(..., min_length=1, max_length=200)
-    phone: str = Field(..., description="Phone number in E.164 format (e.g., +14155551234)")
+    phone: str = Field(..., description="Phone number in E.164 format (e.g., +442079460001)")
     email: str | None = Field(None, max_length=200)
     preferred_language: str = Field("en", max_length=10)
     notes: str | None = None

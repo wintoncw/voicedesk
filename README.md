@@ -254,12 +254,12 @@ The API will be available at `http://localhost:8000`. Interactive docs at `/docs
 | `ELEVENLABS_WEBHOOK_SECRET` | Secret for webhook HMAC | |
 | `SIP_PHONE_NUMBER` | Phone number in E.164 format | |
 | `STAFF_TRANSFER_NUMBER` | Staff line for SIP REFER (real number required outside development) | `+15551234567` (dev only) |
-| `DEFAULT_PHONE_REGION` | ISO region for parsing local phone numbers | `US` |
+| `DEFAULT_PHONE_REGION` | ISO region for parsing local phone numbers | `GB` |
 | `ZADARMA_PBX_EXTENSION` | Zadarma PBX extension | |
 | `TWILIO_ACCOUNT_SID` | Twilio SID (optional) | |
 | `TWILIO_AUTH_TOKEN` | Twilio auth token (optional) | |
 | `BUSINESS_NAME` | Name for voice prompts | `VoiceDesk Demo Clinic` |
-| `BUSINESS_TIMEZONE` | Timezone for scheduling | `America/Los_Angeles` |
+| `BUSINESS_TIMEZONE` | Timezone for scheduling | `Europe/London` |
 | `SLOT_DURATION_MINUTES` | Default slot duration | `30` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OpenTelemetry collector | (disabled) |
 
@@ -349,16 +349,35 @@ make ci           # Full CI pipeline
 # Install Fly CLI
 curl -L https://fly.io/install.sh | sh
 
-# Deploy
+# Launch (primary_region is lhr in fly.toml)
 fly launch
-fly secrets set POSTGRES_HOST=... API_SECRET_KEY=...
+
+# Required secrets (API_SECRET_KEY must be ≥32 characters; STAFF_TRANSFER_NUMBER
+# must be a real E.164 number, not a +1555 placeholder)
+fly secrets set \
+  POSTGRES_HOST=... \
+  POSTGRES_USER=... \
+  POSTGRES_PASSWORD=... \
+  POSTGRES_DB=... \
+  API_SECRET_KEY="$(openssl rand -hex 32)" \
+  STAFF_TRANSFER_NUMBER=+44... \
+  ELEVENLABS_API_KEY=... \
+  ELEVENLABS_WEBHOOK_SECRET=... \
+  WEBHOOK_BASE_URL=https://your-app.fly.dev
+
 fly deploy
+
+# Run migrations against the production database
+fly ssh console -C "alembic upgrade head"
 ```
 
 ### Environment Checklist
 
-- [ ] Set all required env vars in production
-- [ ] Configure ELEVENLABS_WEBHOOK_SECRET for HMAC
+- [ ] Set all required env vars in production (including `WEBHOOK_BASE_URL`)
+- [ ] `API_SECRET_KEY` is at least 32 characters
+- [ ] `STAFF_TRANSFER_NUMBER` is a real staff line (not `+1555…`)
+- [ ] Configure `ELEVENLABS_WEBHOOK_SECRET` for HMAC
+- [ ] Run `alembic upgrade head` after deploy
 - [ ] Set up PostgreSQL with proper credentials
 - [ ] Enable HTTPS (automatic on Fly.io)
 - [ ] Configure rate limits for production traffic

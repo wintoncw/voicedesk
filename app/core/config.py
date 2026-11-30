@@ -84,7 +84,7 @@ class Settings(BaseSettings):
 
     # SIP Trunk / Telephony (provider-agnostic)
     # Primary provider is Zadarma with SIP forwarding to ElevenLabs
-    sip_phone_number: str = ""  # E.164 format, e.g., +14155551234
+    sip_phone_number: str = ""  # E.164 format, e.g., +442079460000
     sip_phone_label: str = ""  # Human-readable label for the number
     sip_inbound_allowed_ips: str = ""  # Comma-separated CIDR blocks (optional)
     staff_transfer_number: str = PLACEHOLDER_TRANSFER_NUMBER  # Staff line for SIP REFER
@@ -100,11 +100,11 @@ class Settings(BaseSettings):
 
     # Business settings
     business_name: str = "VoiceDesk Demo Clinic"
-    business_timezone: str = "America/Los_Angeles"
+    business_timezone: str = "Europe/London"
     slot_duration_minutes: int = 30
     booking_window_days: int = 14
-    # ISO 3166-1 alpha-2 region for parsing local phone numbers (e.g. US, HK, GB)
-    default_phone_region: str = "US"
+    # ISO 3166-1 alpha-2 region for parsing local phone numbers (e.g. GB, US, HK)
+    default_phone_region: str = "GB"
 
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":
