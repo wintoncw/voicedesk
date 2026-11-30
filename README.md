@@ -79,10 +79,10 @@ See [docs/telephony-zadarma.md](docs/telephony-zadarma.md) for Zadarma setup, or
 - **Double-Booking Prevention**: PostgreSQL exclusion constraint prevents conflicts
 - **Structured Errors**: JSON responses include "spoken" text for natural agent responses
 - **HMAC Webhooks**: Secure post-call data ingestion with SDK signature verification
-- **Human Handoff**: Transfer to staff when AI can't help or caller requests it
-- **Reliability**: Automatic retries with tenacity, timeouts, latency logging
-- **Observability**: OpenTelemetry tracing, structured logging, admin dashboard
-- **Rate Limiting**: In-memory sliding window rate limiter with headers
+- **Human Handoff**: SIP REFER transfer to staff when AI can't help or caller requests it
+- **Reliability Utilities**: Retry decorators, timeout wrappers, latency tracking (see `app/core/reliability.py`)
+- **Observability**: Structured JSON logging; optional OpenTelemetry tracing (enable via OTEL_EXPORTER_OTLP_ENDPOINT)
+- **Admin API**: JSON endpoints for call logs, stats, and outcomes
 
 ## Module Map
 
@@ -131,8 +131,7 @@ voicedesk/
 │
 ├── evals/                        # Evaluation Framework
 │   ├── scenarios.py              # 15 test scenarios
-│   ├── runner.py                 # Mock + live evaluation runner
-│   └── scorecard.md              # Latest evaluation results
+│   └── runner.py                 # Mock + live evaluation runner
 │
 ├── tests/                        # Test Suite
 │   ├── unit/                     # Unit tests (require database)
@@ -356,9 +355,9 @@ fly deploy
 
 Application-level checks have race conditions. PostgreSQL's `EXCLUDE USING gist` constraint provides atomic, database-level enforcement of non-overlapping time ranges per staff member.
 
-### Why In-Memory Rate Limiting?
+### Why Reliability Utilities Not Wired In?
 
-For single-instance deployments, in-memory rate limiting is simple and effective. For multi-instance production, swap to Redis-backed rate limiting. The interface (`RateLimiter`) is designed for easy substitution.
+The `app/core/reliability.py` module provides retry decorators, timeout wrappers, and latency tracking. These are ready to wire into external service calls (ElevenLabs, etc.) but are not enabled by default to keep the codebase simple for review. For production, wrap external calls with `@with_retry` and use `RateLimiter` on high-traffic endpoints.
 
 ### Why Optional Twilio?
 

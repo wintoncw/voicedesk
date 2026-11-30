@@ -81,6 +81,19 @@ async def get_availability(
     )
 
 
+def _derive_idempotency_key(conversation_id: str, staff_id: str, starts_at: datetime) -> str:
+    """Derive idempotency key from conversation context.
+
+    This ensures the same booking request in the same conversation
+    for the same slot produces the same idempotency key.
+    """
+    import hashlib
+
+    # Create a deterministic key from the booking context
+    key_data = f"{conversation_id}:{staff_id}:{starts_at.isoformat()}"
+    return hashlib.sha256(key_data.encode()).hexdigest()[:32]
+
+
 @router.post("", response_model=BookingResponse, status_code=201)
 async def create_booking(
     request: BookingCreate,
@@ -88,10 +101,14 @@ async def create_booking(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    conversation_id: Annotated[str | None, Header(alias="X-Conversation-ID")] = None,
 ) -> BookingResponse:
     """Create a new booking.
 
-    Supports idempotent creation via the Idempotency-Key header.
+    Supports idempotent creation via:
+    - Explicit Idempotency-Key header
+    - Server-derived key from X-Conversation-ID + staff_id + starts_at
+
     If a booking with the same key already exists, returns that booking.
 
     Returns structured errors with spoken text for the voice agent.
@@ -103,6 +120,18 @@ async def create_booking(
     if starts_at.tzinfo is None:
         starts_at = starts_at.replace(tzinfo=tz)
 
+    # Derive idempotency key from conversation context if not provided
+    effective_key = idempotency_key
+    if not effective_key and conversation_id:
+        effective_key = _derive_idempotency_key(
+            conversation_id, request.staff_id, starts_at
+        )
+        logger.debug(
+            "derived_idempotency_key",
+            conversation_id=conversation_id,
+            idempotency_key=effective_key,
+        )
+
     service = BookingService(db)
     booking = await service.create_booking(
         customer_id=request.customer_id,
@@ -110,13 +139,13 @@ async def create_booking(
         staff_id=request.staff_id,
         starts_at=starts_at,
         notes=request.notes,
-        idempotency_key=idempotency_key,
+        idempotency_key=effective_key,
     )
 
     logger.info(
         "booking_created_via_api",
         booking_id=booking.id,
-        idempotency_key=idempotency_key,
+        idempotency_key=effective_key,
     )
 
     return _booking_to_response(booking)

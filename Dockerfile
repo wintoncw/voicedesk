@@ -12,20 +12,20 @@ WORKDIR /build
 # Install uv
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
-# Copy dependency files
-COPY pyproject.toml ./
+# Copy dependency files and package metadata
+COPY pyproject.toml README.md ./
+COPY app/ ./app/
+COPY agent/ ./agent/
 
 # Create virtual environment and install dependencies
 RUN uv venv /opt/venv
 ENV VIRTUAL_ENV=/opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
-# Install production dependencies only
+# Install production dependencies (hatchling needs README.md and source)
 RUN uv pip install --no-cache .
 
-# Copy source code
-COPY app/ ./app/
-COPY agent/ ./agent/
+# Copy remaining files for runtime
 COPY alembic/ ./alembic/
 COPY alembic.ini ./
 

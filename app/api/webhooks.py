@@ -14,11 +14,13 @@ References:
     https://elevenlabs.io/docs/eleven-agents/workflows/post-call-webhooks
 """
 
+import contextlib
 import json
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
@@ -37,12 +39,14 @@ async def verify_elevenlabs_signature(
     elevenlabs_signature: Annotated[str | None, Header(alias="elevenlabs-signature")] = None,
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
-    """Verify the ElevenLabs webhook signature using the official SDK.
+    """Verify the ElevenLabs webhook signature.
 
-    Uses elevenlabs.webhooks.construct_event() which:
-    - Verifies the HMAC signature
-    - Validates the timestamp to prevent replay attacks
-    - Parses and returns the JSON payload
+    ElevenLabs signature format: "t=<unix_timestamp>,v0=<hmac_sha256_hex>"
+    The HMAC is computed over "{timestamp}.{body}" using SHA-256.
+
+    Verification includes:
+    - HMAC signature validation
+    - Timestamp validation (reject if older than 30 minutes for replay protection)
 
     Returns:
         Parsed webhook event dict
@@ -62,47 +66,51 @@ async def verify_elevenlabs_signature(
         )
 
     body = await request.body()
+    body_str = body.decode("utf-8")
 
-    # Use official SDK verification when API key is available
-    if settings.elevenlabs_api_key:
-        try:
-            from elevenlabs import ElevenLabs
-            from elevenlabs.core import BadRequestError
+    # Try SDK verification first (it handles all the details correctly)
+    try:
+        from elevenlabs import ElevenLabs
+        from elevenlabs.errors import BadRequestError
 
-            client = ElevenLabs(api_key=settings.elevenlabs_api_key)
-            event: dict[str, Any] = client.webhooks.construct_event(
-                rawBody=body.decode("utf-8"),
-                sig_header=elevenlabs_signature,
-                secret=settings.elevenlabs_webhook_secret,
-            )
-            return event
-        except BadRequestError:
-            logger.warning("invalid_webhook_signature_sdk")
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={"error": "invalid_signature", "message": "Invalid webhook signature"},
-            ) from None
-        except ImportError:
-            # Fall through to manual verification if SDK not available
-            pass
-
-    # Fallback: Manual HMAC verification (for mock mode or SDK issues)
-    from app.core.security import verify_hmac_signature
-
-    # ElevenLabs signature format: "t=<timestamp>,v1=<signature>"
-    # Parse the signature header
-    sig_parts = dict(part.split("=", 1) for part in elevenlabs_signature.split(",") if "=" in part)
-    signature = sig_parts.get("v1", elevenlabs_signature)
-
-    if not verify_hmac_signature(body, signature, settings.elevenlabs_webhook_secret):
-        logger.warning("invalid_webhook_signature_manual")
+        # construct_event doesn't need an API key, just the secret
+        client = ElevenLabs()
+        event: dict[str, Any] = client.webhooks.construct_event(
+            rawBody=body_str,
+            sig_header=elevenlabs_signature,
+            secret=settings.elevenlabs_webhook_secret,
+        )
+        return event
+    except BadRequestError as e:
+        error_msg = str(e.body.error) if hasattr(e, "body") and e.body else str(e)
+        logger.warning("invalid_webhook_signature_sdk", error=error_msg)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"error": "invalid_signature", "message": "Invalid webhook signature"},
+            detail={"error": "invalid_signature", "message": error_msg},
+        ) from None
+    except ImportError:
+        # Fall through to manual verification if SDK not available
+        pass
+
+    # Fallback: Manual HMAC verification matching ElevenLabs format
+    # Format: "t=<timestamp>,v0=<hmac>" where HMAC is over "{t}.{body}"
+    from app.core.security import verify_elevenlabs_signature as verify_sig
+
+    is_valid, error_msg = verify_sig(
+        body=body_str,
+        sig_header=elevenlabs_signature,
+        secret=settings.elevenlabs_webhook_secret,
+    )
+
+    if not is_valid:
+        logger.warning("invalid_webhook_signature_manual", error=error_msg)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"error": "invalid_signature", "message": error_msg},
         )
 
     try:
-        event = json.loads(body)
+        event = json.loads(body_str)
         return event
     except json.JSONDecodeError as e:
         raise HTTPException(
@@ -119,23 +127,29 @@ def _extract_outcome(data: dict[str, Any]) -> CallOutcome:
     analysis = data.get("analysis", {})
 
     # Check analysis.call_successful first
-    if analysis.get("call_successful") is False:
+    # Note: call_successful is "success"/"failure"/"unknown", not a boolean
+    call_successful = analysis.get("call_successful")
+    if call_successful == "failure":
         return CallOutcome.HANDOFF_REQUESTED
 
     # Check transcript for tool calls
+    # Tool name matching is in priority order: specific before general
     transcript = data.get("transcript", [])
     for turn in transcript:
         tool_calls = turn.get("tool_calls", [])
         for tool_call in tool_calls:
             tool_name = tool_call.get("tool_name", "")
-            if "create_booking" in tool_name or "book" in tool_name.lower():
-                return CallOutcome.BOOKING_MADE
-            if "reschedule" in tool_name.lower():
-                return CallOutcome.BOOKING_RESCHEDULED
-            if "cancel" in tool_name.lower():
+            tool_name_lower = tool_name.lower()
+            # Check specific actions first (cancel/reschedule before create)
+            if "cancel" in tool_name_lower:
                 return CallOutcome.BOOKING_CANCELLED
-            if "handoff" in tool_name.lower():
+            if "reschedule" in tool_name_lower:
+                return CallOutcome.BOOKING_RESCHEDULED
+            if "handoff" in tool_name_lower or "transfer" in tool_name_lower:
                 return CallOutcome.HANDOFF_REQUESTED
+            # Check for booking creation last (most general)
+            if tool_name == "create_booking":
+                return CallOutcome.BOOKING_MADE
 
     return CallOutcome.INQUIRY_ANSWERED
 
@@ -151,8 +165,13 @@ def _extract_caller_phone(data: dict[str, Any]) -> str | None:
     """Extract caller phone from metadata or dynamic variables."""
     metadata = data.get("metadata", {})
 
-    # Check phone call specific metadata
+    # Check phone call specific metadata (ElevenLabs uses external_number)
     phone_call = metadata.get("phone_call", {})
+    external_number = phone_call.get("external_number")
+    if external_number:
+        return str(external_number)
+
+    # Fallback: check from_number for backwards compatibility
     from_number = phone_call.get("from_number")
     if from_number:
         return str(from_number)
@@ -271,7 +290,14 @@ async def handle_post_call_webhook(
     )
 
     db.add(call_log)
-    await db.flush()
+
+    try:
+        await db.flush()
+    except IntegrityError:
+        # Concurrent duplicate webhook - the unique constraint on conversation_id caught it
+        await db.rollback()
+        logger.info("webhook_concurrent_duplicate", conversation_id=conversation_id)
+        return {"status": "already_processed"}
 
     logger.info(
         "post_call_webhook_processed",
@@ -286,19 +312,41 @@ async def handle_post_call_webhook(
 
 
 def _extract_tool_calls(data: dict[str, Any]) -> list[dict[str, Any]]:
-    """Extract all tool calls from the transcript."""
+    """Extract all tool calls from the transcript.
+
+    ElevenLabs webhook format:
+    - Tool calls have params_as_json (JSON string of parameters)
+    - Tool results are in a separate tool_results array in the same turn
+    """
     tool_calls: list[dict[str, Any]] = []
 
     transcript = data.get("transcript", [])
     for turn in transcript:
         turn_tool_calls = turn.get("tool_calls", [])
+        turn_tool_results = turn.get("tool_results", [])
+
+        # Build a map of tool_id -> result
+        results_map: dict[str, Any] = {}
+        for tr in turn_tool_results:
+            tool_id = tr.get("tool_call_id")
+            if tool_id:
+                results_map[tool_id] = tr.get("result")
+
         for tc in turn_tool_calls:
+            tool_id = tc.get("tool_id")
+            # ElevenLabs uses params_as_json (JSON string), fallback to parameters
+            params = tc.get("params_as_json") or tc.get("parameters")
+            # Parse params_as_json if it's a string
+            if isinstance(params, str):
+                with contextlib.suppress(json.JSONDecodeError):
+                    params = json.loads(params)
+
             tool_calls.append(
                 {
                     "tool_name": tc.get("tool_name"),
-                    "tool_id": tc.get("tool_id"),
-                    "parameters": tc.get("parameters"),
-                    "result": tc.get("result"),
+                    "tool_id": tool_id,
+                    "parameters": params,
+                    "result": results_map.get(tool_id) if tool_id else tc.get("result"),
                     "time_in_call_secs": turn.get("time_in_call_secs"),
                 }
             )

@@ -1,14 +1,44 @@
-"""Tests for webhook signature verification."""
+"""Tests for webhook signature verification.
+
+Tests the ElevenLabs webhook signature format:
+- Header: elevenlabs-signature: t=<unix_timestamp>,v0=<hmac_sha256_hex>
+- HMAC is computed over: "{timestamp}.{body}"
+- Timestamp must be within 30 minutes (replay protection)
+"""
 
 import json
+import time
 
+import pytest
 from httpx import AsyncClient
 
-from app.core.security import compute_hmac_signature, verify_hmac_signature
+from app.core.security import (
+    compute_elevenlabs_signature,
+    compute_hmac_signature,
+    verify_elevenlabs_signature,
+    verify_hmac_signature,
+)
+
+
+def make_elevenlabs_signature(body: str, secret: str, timestamp: int | None = None) -> str:
+    """Create a valid ElevenLabs webhook signature header.
+
+    Args:
+        body: The request body as a string
+        secret: The webhook signing secret
+        timestamp: Unix timestamp (defaults to current time)
+
+    Returns:
+        Signature header value in format "t=<timestamp>,v0=<hmac>"
+    """
+    if timestamp is None:
+        timestamp = int(time.time())
+    sig = compute_elevenlabs_signature(str(timestamp), body, secret)
+    return f"t={timestamp},{sig}"
 
 
 class TestHmacSignature:
-    """Tests for HMAC signature utilities."""
+    """Tests for basic HMAC signature utilities."""
 
     def test_compute_signature(self) -> None:
         """Test computing HMAC signature."""
@@ -53,50 +83,194 @@ class TestHmacSignature:
         assert not verify_hmac_signature(payload, signature, "secret2")
 
 
+class TestElevenLabsSignature:
+    """Tests for ElevenLabs-specific signature verification."""
+
+    def test_compute_elevenlabs_signature(self) -> None:
+        """Test computing ElevenLabs format signature."""
+        body = '{"test": "data"}'
+        secret = "test-secret"
+        timestamp = "1234567890"
+
+        sig = compute_elevenlabs_signature(timestamp, body, secret)
+
+        assert sig.startswith("v0=")
+        assert len(sig) == 3 + 64  # "v0=" + 64 hex chars
+
+    def test_verify_valid_elevenlabs_signature(self) -> None:
+        """Test verifying a valid ElevenLabs signature."""
+        body = '{"test": "data"}'
+        secret = "test-secret"
+        timestamp = str(int(time.time()))
+
+        sig = compute_elevenlabs_signature(timestamp, body, secret)
+        sig_header = f"t={timestamp},{sig}"
+
+        is_valid, error = verify_elevenlabs_signature(body, sig_header, secret)
+        assert is_valid, f"Should be valid: {error}"
+        assert error == ""
+
+    def test_reject_missing_timestamp(self) -> None:
+        """Test rejecting signature without timestamp."""
+        body = '{"test": "data"}'
+        secret = "test-secret"
+        sig_header = "v0=abc123"
+
+        is_valid, error = verify_elevenlabs_signature(body, sig_header, secret)
+        assert not is_valid
+        assert "timestamp" in error.lower()
+
+    def test_reject_missing_signature(self) -> None:
+        """Test rejecting header without v0 signature."""
+        body = '{"test": "data"}'
+        secret = "test-secret"
+        sig_header = f"t={int(time.time())}"
+
+        is_valid, error = verify_elevenlabs_signature(body, sig_header, secret)
+        assert not is_valid
+        assert "v0" in error.lower()
+
+    def test_reject_old_timestamp(self) -> None:
+        """Test rejecting signature with timestamp older than 30 minutes (replay protection)."""
+        body = '{"test": "data"}'
+        secret = "test-secret"
+        # Timestamp from 31 minutes ago
+        old_timestamp = int(time.time()) - (31 * 60)
+
+        sig = compute_elevenlabs_signature(str(old_timestamp), body, secret)
+        sig_header = f"t={old_timestamp},{sig}"
+
+        is_valid, error = verify_elevenlabs_signature(body, sig_header, secret)
+        assert not is_valid
+        assert "tolerance" in error.lower() or "replay" in error.lower()
+
+    def test_accept_recent_timestamp(self) -> None:
+        """Test accepting signature with timestamp within tolerance."""
+        body = '{"test": "data"}'
+        secret = "test-secret"
+        # Timestamp from 29 minutes ago (within 30 min tolerance)
+        recent_timestamp = int(time.time()) - (29 * 60)
+
+        sig = compute_elevenlabs_signature(str(recent_timestamp), body, secret)
+        sig_header = f"t={recent_timestamp},{sig}"
+
+        is_valid, error = verify_elevenlabs_signature(body, sig_header, secret)
+        assert is_valid, f"Should accept recent timestamp: {error}"
+
+    def test_reject_wrong_signature(self) -> None:
+        """Test rejecting signature that doesn't match body."""
+        body = '{"test": "data"}'
+        secret = "test-secret"
+        timestamp = str(int(time.time()))
+
+        # Sign a different body
+        sig = compute_elevenlabs_signature(timestamp, '{"different": "body"}', secret)
+        sig_header = f"t={timestamp},{sig}"
+
+        is_valid, error = verify_elevenlabs_signature(body, sig_header, secret)
+        assert not is_valid
+        assert "match" in error.lower()
+
+    def test_reject_wrong_secret(self) -> None:
+        """Test rejecting signature made with different secret."""
+        body = '{"test": "data"}'
+        timestamp = str(int(time.time()))
+
+        sig = compute_elevenlabs_signature(timestamp, body, "secret1")
+        sig_header = f"t={timestamp},{sig}"
+
+        is_valid, _error = verify_elevenlabs_signature(body, sig_header, "secret2")
+        assert not is_valid
+
+
 class TestWebhookEndpoint:
-    """Tests for the webhook endpoint."""
+    """Tests for the webhook endpoint using real ElevenLabs signature format."""
 
     async def test_missing_signature(self, async_client: AsyncClient) -> None:
         """Test webhook without signature is rejected."""
         response = await async_client.post(
             "/webhooks/elevenlabs/post-call",
-            json={"conversation_id": "test-123"},
+            json={"type": "post_call_transcription", "data": {"conversation_id": "test-123"}},
         )
 
         assert response.status_code == 401
         assert response.json()["detail"]["error"] == "missing_signature"
 
-    async def test_invalid_signature(self, async_client: AsyncClient) -> None:
-        """Test webhook with invalid signature is rejected."""
+    async def test_invalid_signature_format(self, async_client: AsyncClient) -> None:
+        """Test webhook with malformed signature is rejected."""
         response = await async_client.post(
             "/webhooks/elevenlabs/post-call",
-            json={"conversation_id": "test-123"},
-            headers={"elevenlabs-signature": "invalid-signature"},
+            json={"type": "post_call_transcription", "data": {"conversation_id": "test-123"}},
+            headers={"elevenlabs-signature": "invalid-not-elevenlabs-format"},
         )
 
         assert response.status_code == 401
         assert response.json()["detail"]["error"] == "invalid_signature"
 
+    async def test_invalid_signature_wrong_secret(self, async_client: AsyncClient) -> None:
+        """Test webhook signed with wrong secret is rejected."""
+        payload = {
+            "type": "post_call_transcription",
+            "data": {"conversation_id": "test-123", "metadata": {}, "transcript": []},
+        }
+        body = json.dumps(payload)
+        # Sign with wrong secret
+        sig_header = make_elevenlabs_signature(body, "wrong-secret")
+
+        response = await async_client.post(
+            "/webhooks/elevenlabs/post-call",
+            content=body.encode(),
+            headers={
+                "elevenlabs-signature": sig_header,
+                "Content-Type": "application/json",
+            },
+        )
+
+        assert response.status_code == 401
+        assert response.json()["detail"]["error"] == "invalid_signature"
+
+    async def test_reject_replay_attack(self, async_client: AsyncClient) -> None:
+        """Test webhook with old timestamp is rejected (replay protection)."""
+        payload = {
+            "type": "post_call_transcription",
+            "data": {"conversation_id": "test-replay", "metadata": {}, "transcript": []},
+        }
+        body = json.dumps(payload)
+        # Use timestamp from 31 minutes ago
+        old_timestamp = int(time.time()) - (31 * 60)
+        sig_header = make_elevenlabs_signature(body, "test-webhook-secret", old_timestamp)
+
+        response = await async_client.post(
+            "/webhooks/elevenlabs/post-call",
+            content=body.encode(),
+            headers={
+                "elevenlabs-signature": sig_header,
+                "Content-Type": "application/json",
+            },
+        )
+
+        assert response.status_code == 401
+        assert "tolerance" in response.json()["detail"]["message"].lower() or \
+               "replay" in response.json()["detail"]["message"].lower()
+
     async def test_valid_signature(self, async_client: AsyncClient) -> None:
-        """Test webhook with valid signature is accepted."""
-        # Send proper ElevenLabs post-call webhook format
-        # Format: {"type": "<event_type>", "data": {...}}
+        """Test webhook with valid ElevenLabs signature is accepted."""
         payload = {
             "type": "post_call_transcription",
             "data": {
-                "conversation_id": "test-valid-sig-123",
+                "conversation_id": "test-valid-sig-789",
                 "metadata": {},
                 "transcript": [],
             },
         }
-        payload_bytes = json.dumps(payload).encode()
-        signature = compute_hmac_signature(payload_bytes, "test-webhook-secret")
+        body = json.dumps(payload)
+        sig_header = make_elevenlabs_signature(body, "test-webhook-secret")
 
         response = await async_client.post(
             "/webhooks/elevenlabs/post-call",
-            content=payload_bytes,
+            content=body.encode(),
             headers={
-                "elevenlabs-signature": signature,
+                "elevenlabs-signature": sig_header,
                 "Content-Type": "application/json",
             },
         )
@@ -106,27 +280,25 @@ class TestWebhookEndpoint:
 
     async def test_idempotent_webhook_processing(self, async_client: AsyncClient) -> None:
         """Test that same webhook is processed only once."""
-        # Send proper ElevenLabs post-call webhook format
-        # Format: {"type": "<event_type>", "data": {...}}
         payload = {
             "type": "post_call_transcription",
             "data": {
-                "conversation_id": "idempotent-test-456",
+                "conversation_id": "idempotent-test-unique-999",
                 "metadata": {},
                 "transcript": [],
             },
         }
-        payload_bytes = json.dumps(payload).encode()
-        signature = compute_hmac_signature(payload_bytes, "test-webhook-secret")
+        body = json.dumps(payload)
+        sig_header = make_elevenlabs_signature(body, "test-webhook-secret")
         headers = {
-            "elevenlabs-signature": signature,
+            "elevenlabs-signature": sig_header,
             "Content-Type": "application/json",
         }
 
         # First request
         response1 = await async_client.post(
             "/webhooks/elevenlabs/post-call",
-            content=payload_bytes,
+            content=body.encode(),
             headers=headers,
         )
         assert response1.status_code == 200
@@ -135,8 +307,51 @@ class TestWebhookEndpoint:
         # Second request with same conversation_id
         response2 = await async_client.post(
             "/webhooks/elevenlabs/post-call",
-            content=payload_bytes,
+            content=body.encode(),
             headers=headers,
         )
         assert response2.status_code == 200
         assert response2.json()["status"] == "already_processed"
+
+    @pytest.mark.parametrize(
+        "event_type,expected_status",
+        [
+            ("post_call_transcription", "processed"),
+            ("post_call_audio", "ignored"),
+            ("unknown_type", "ignored"),
+        ],
+    )
+    async def test_event_type_routing(
+        self,
+        async_client: AsyncClient,
+        event_type: str,
+        expected_status: str,
+    ) -> None:
+        """Test different event types are routed correctly."""
+        # Use unique conversation_id for each test to avoid idempotency conflicts
+        payload = {
+            "type": event_type,
+            "data": {
+                "conversation_id": f"routing-test-{event_type}-{int(time.time())}",
+                "metadata": {},
+                "transcript": [],
+            },
+        }
+        body = json.dumps(payload)
+        sig_header = make_elevenlabs_signature(body, "test-webhook-secret")
+
+        response = await async_client.post(
+            "/webhooks/elevenlabs/post-call",
+            content=body.encode(),
+            headers={
+                "elevenlabs-signature": sig_header,
+                "Content-Type": "application/json",
+            },
+        )
+
+        assert response.status_code == 200
+        # For audio events, they go to a different endpoint, so post-call ignores them
+        if event_type == "post_call_transcription":
+            assert response.json()["status"] in ["processed", "already_processed"]
+        else:
+            assert response.json()["status"] == "ignored"

@@ -13,8 +13,7 @@ regexes = [
     '''<your-api-key>''',
     '''xxx-xxx-xxx''',
 ]
-# Allow paths that are documentation
+# Allow paths that are example/template files
 paths = [
-    '''\.md$''',
     '''\.example$''',
 ]

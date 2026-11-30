@@ -1,4 +1,9 @@
-"""Human handoff endpoint."""
+"""Human handoff logging endpoint.
+
+This endpoint logs handoff requests for tracking and notification.
+The actual SIP transfer is performed by the agent using SystemTool.transfer_to_number(),
+which triggers a SIP REFER to the configured staff number via Zadarma.
+"""
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,22 +18,21 @@ logger = get_logger(__name__)
 
 
 @router.post("/handoff", response_model=HandoffResponse)
-async def request_handoff(
+async def log_handoff_request(
     request: HandoffRequest,
     _api_key: ApiKeyDep,
     db: AsyncSession = Depends(get_db),
 ) -> HandoffResponse:
-    """Request transfer to a human agent.
+    """Log a handoff request for tracking.
 
-    Called when the caller asks to speak to a person or the agent
-    determines human assistance is needed.
+    This endpoint is called by the agent BEFORE using transfer_to_number
+    to record the reason for the transfer. The actual SIP transfer is
+    performed by ElevenLabs via SIP REFER to the Zadarma PBX.
 
-    In a production system, this would:
-    - Queue the call for transfer
-    - Notify available staff
-    - Return queue position and estimated wait time
-
-    For now, it logs the request and returns acknowledgment.
+    In a production system, this could also:
+    - Send notifications to available staff (Slack, SMS, etc.)
+    - Update CRM with call context
+    - Track handoff metrics for quality monitoring
     """
     logger.info(
         "handoff_requested",
@@ -38,13 +42,13 @@ async def request_handoff(
         urgency=request.urgency,
     )
 
-    # TODO: Implement actual handoff logic
-    # - Integrate with phone system for warm/cold transfer
-    # - Queue management for staff availability
-    # - Notification to on-call staff
+    # In production, you might:
+    # - Send Slack notification to on-call staff
+    # - Log to CRM for follow-up
+    # - Update call metrics
 
     return HandoffResponse(
-        status="handoff_initiated",
-        message="Transferring to a staff member. Please hold.",
-        queue_position=1,
+        status="handoff_logged",
+        message="Handoff request logged. The agent will now transfer the call.",
+        queue_position=None,  # Transfer is immediate via SIP REFER
     )

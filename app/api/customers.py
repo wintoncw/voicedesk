@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import CustomerLookupResponse
+from app.api.schemas import CustomerCreate, CustomerCreateResponse, CustomerLookupResponse
 from app.core.database import get_db
 from app.core.logging import get_logger
 from app.core.security import ApiKeyDep
@@ -38,3 +38,40 @@ async def lookup_customer(
     )
 
     return CustomerLookupResponse(**summary)
+
+
+@router.post("", response_model=CustomerCreateResponse, status_code=201)
+async def create_customer(
+    request: CustomerCreate,
+    _api_key: ApiKeyDep,
+    db: AsyncSession = Depends(get_db),
+) -> CustomerCreateResponse:
+    """Create a new customer.
+
+    The voice agent can use this to register new callers
+    when they want to book an appointment.
+
+    Returns the created customer information.
+    """
+    service = CustomerService(db)
+    customer = await service.create_customer(
+        name=request.name,
+        phone=request.phone,
+        email=request.email,
+        preferred_language=request.preferred_language,
+        notes=request.notes,
+    )
+
+    logger.info(
+        "customer_created",
+        customer_id=customer.id,
+        phone=request.phone,
+    )
+
+    return CustomerCreateResponse(
+        customer_id=customer.id,
+        name=customer.name,
+        phone=customer.phone,
+        email=customer.email,
+        preferred_language=customer.preferred_language,
+    )

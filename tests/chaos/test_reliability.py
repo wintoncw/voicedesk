@@ -10,7 +10,9 @@ import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging import get_logger
 from app.core.reliability import (
     LatencyTracker,
     ServiceUnavailableError,
@@ -19,6 +21,8 @@ from app.core.reliability import (
     with_retry,
     with_timeout,
 )
+
+logger = get_logger(__name__)
 
 
 class TestRetryDecorator:
@@ -255,40 +259,181 @@ class TestChaosScenarios:
 
 
 class TestDoubleBookingChaos:
-    """Chaos tests for double-booking prevention."""
+    """Chaos tests for double-booking prevention using real database."""
 
-    async def test_concurrent_booking_attempts(self) -> None:
-        """Simulate race condition in booking creation.
+    @pytest.fixture
+    async def db_session(self) -> AsyncSession:
+        """Create a real database session for chaos testing.
 
-        This test verifies that our database constraint catches
-        concurrent booking attempts even if the application-level
-        check passes.
-
-        Note: This test requires a real database connection to be meaningful.
-        In unit tests, it demonstrates the pattern we're testing.
+        This test requires a running PostgreSQL database.
+        Skip if DATABASE_URL is not configured.
         """
-        # Mock scenario: two concurrent booking attempts for same slot
-        booking_attempts = []
-        conflict_raised = False
+        import os
 
-        async def attempt_booking(attempt_id: str) -> None:
-            nonlocal conflict_raised
-            booking_attempts.append(attempt_id)
+        from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+        from sqlalchemy.orm import sessionmaker
 
-            # Simulate the race: both pass availability check
-            await asyncio.sleep(0.01)  # Small delay to simulate race
+        db_url = os.environ.get("DATABASE_URL")
+        if not db_url:
+            # Construct from individual vars (like CI does)
+            host = os.environ.get("POSTGRES_HOST", "localhost")
+            port = os.environ.get("POSTGRES_PORT", "5432")
+            user = os.environ.get("POSTGRES_USER", "voicedesk")
+            password = os.environ.get("POSTGRES_PASSWORD", "voicedesk")
+            dbname = os.environ.get("POSTGRES_DB", "voicedesk_test")
+            db_url = f"postgresql+asyncpg://{user}:{password}@{host}:{port}/{dbname}"
 
-            # In real scenario, database constraint catches this
-            if len(booking_attempts) > 1:
-                conflict_raised = True
+        engine = create_async_engine(db_url)
+        async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
-        # Run concurrent attempts
-        await asyncio.gather(
-            attempt_booking("attempt_1"),
-            attempt_booking("attempt_2"),
+        async with async_session() as session:
+            yield session
+
+        await engine.dispose()
+
+    @pytest.fixture
+    async def test_data(self, db_session: AsyncSession) -> dict[str, str]:
+        """Create test data for concurrent booking tests."""
+        from datetime import datetime, timedelta
+        from uuid import uuid4
+        from zoneinfo import ZoneInfo
+
+        from app.models import Customer, Service, Staff
+
+        tz = ZoneInfo("America/Los_Angeles")
+
+        # Create test customer
+        customer = Customer(
+            id=str(uuid4()),
+            name="Test Customer",
+            email="test@example.com",
+            phone="+15551234567",
+        )
+        db_session.add(customer)
+
+        # Create test service
+        service = Service(
+            id=str(uuid4()),
+            name="Test Service",
+            duration_minutes=30,
+            is_active=True,
+        )
+        db_session.add(service)
+
+        # Create test staff
+        staff = Staff(
+            id=str(uuid4()),
+            name="Test Staff",
+            email="staff@example.com",
+            is_active=True,
+            working_hours={
+                "monday": [{"start": "09:00", "end": "17:00"}],
+                "tuesday": [{"start": "09:00", "end": "17:00"}],
+                "wednesday": [{"start": "09:00", "end": "17:00"}],
+                "thursday": [{"start": "09:00", "end": "17:00"}],
+                "friday": [{"start": "09:00", "end": "17:00"}],
+            },
+        )
+        db_session.add(staff)
+
+        await db_session.commit()
+
+        # Return IDs and a future start time
+        tomorrow = datetime.now(tz).replace(hour=10, minute=0, second=0, microsecond=0)
+        tomorrow += timedelta(days=1)
+
+        return {
+            "customer_id": customer.id,
+            "service_id": service.id,
+            "staff_id": staff.id,
+            "starts_at": tomorrow.isoformat(),
+        }
+
+    async def test_concurrent_booking_attempts(
+        self, db_session: AsyncSession, test_data: dict[str, str]
+    ) -> None:
+        """Test that concurrent booking attempts for the same slot result in
+        exactly one success and one clean SlotUnavailableError.
+
+        This test runs two concurrent booking attempts and verifies:
+        1. Exactly one booking is created
+        2. The other attempt gets a clean 409-equivalent error (SlotUnavailableError)
+        3. No 500 errors from deadlocks or uncaught exceptions
+        """
+        # Get database URL from session
+        import os
+        from datetime import datetime
+
+        from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+        from sqlalchemy.orm import sessionmaker
+
+        from app.core.exceptions import SlotUnavailableError
+        from app.services.booking_service import BookingService
+
+        host = os.environ.get("POSTGRES_HOST", "localhost")
+        port = os.environ.get("POSTGRES_PORT", "5432")
+        user = os.environ.get("POSTGRES_USER", "voicedesk")
+        password = os.environ.get("POSTGRES_PASSWORD", "voicedesk")
+        dbname = os.environ.get("POSTGRES_DB", "voicedesk_test")
+        db_url = f"postgresql+asyncpg://{user}:{password}@{host}:{port}/{dbname}"
+
+        engine = create_async_engine(db_url)
+        async_session_factory = sessionmaker(
+            engine, class_=AsyncSession, expire_on_commit=False
         )
 
-        # Both attempts were made (simulating passed availability checks)
-        assert len(booking_attempts) == 2
-        # Conflict would be caught by DB constraint
-        assert conflict_raised
+        starts_at = datetime.fromisoformat(test_data["starts_at"])
+        success_count = 0
+        slot_error_count = 0
+        other_error_count = 0
+
+        async def attempt_booking(attempt_id: int) -> None:
+            nonlocal success_count, slot_error_count, other_error_count
+
+            async with async_session_factory() as session:
+                service = BookingService(session)
+                try:
+                    await service.create_booking(
+                        customer_id=test_data["customer_id"],
+                        service_id=test_data["service_id"],
+                        staff_id=test_data["staff_id"],
+                        starts_at=starts_at,
+                        notes=f"Concurrent test attempt {attempt_id}",
+                    )
+                    await session.commit()
+                    success_count += 1
+                except SlotUnavailableError:
+                    slot_error_count += 1
+                except Exception as e:
+                    # Any other exception is unexpected
+                    other_error_count += 1
+                    logger.error(
+                        "unexpected_error_in_concurrent_booking",
+                        attempt=attempt_id,
+                        error=str(e),
+                        error_type=type(e).__name__,
+                    )
+
+        # Run two concurrent booking attempts
+        await asyncio.gather(
+            attempt_booking(1),
+            attempt_booking(2),
+        )
+
+        await engine.dispose()
+
+        # Assertions
+        assert success_count == 1, f"Expected exactly 1 success, got {success_count}"
+        assert slot_error_count == 1, f"Expected exactly 1 slot error, got {slot_error_count}"
+        assert other_error_count == 0, f"Expected 0 other errors, got {other_error_count}"
+
+        # Verify only one booking exists
+        from sqlalchemy import select
+
+        from app.models import Booking
+
+        result = await db_session.execute(
+            select(Booking).where(Booking.staff_id == test_data["staff_id"])
+        )
+        bookings = list(result.scalars().all())
+        assert len(bookings) == 1, f"Expected exactly 1 booking in DB, got {len(bookings)}"

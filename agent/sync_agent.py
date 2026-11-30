@@ -44,13 +44,10 @@ def get_webhook_base_url() -> str:
 
     In production, this should be your public HTTPS URL.
     For local development, use a tunnel like ngrok.
+
+    Configured via WEBHOOK_BASE_URL environment variable.
     """
-    # TODO: Make configurable via environment variable
-    return (
-        settings.webhook_base_url
-        if hasattr(settings, "webhook_base_url")
-        else "https://api.voicedesk.example.com"
-    )
+    return settings.webhook_base_url
 
 
 def build_agent() -> AgentType:
@@ -65,6 +62,7 @@ def build_agent() -> AgentType:
     base_url = get_webhook_base_url()
 
     # Tool: Look up customer by phone number
+    # Uses system__caller_id (the actual caller's phone from SIP/telephony)
     lookup_customer = (
         Tool.webhook(
             "lookup_customer",
@@ -74,9 +72,9 @@ def build_agent() -> AgentType:
         .get(f"{base_url}/customers/lookup")
         .query_param(
             "phone",
-            Schema.string().describe(
-                "The caller's phone number in E.164 format (e.g., +14155551234)"
-            ),
+            Schema.string()
+            .from_variable("system__caller_id")
+            .describe("The caller's phone number (automatically provided from caller ID)"),
         )
         .header("X-API-Key", Header.secret("voicedesk_api_key"))
         .assign("customer_id", "customer.id")
@@ -109,6 +107,7 @@ def build_agent() -> AgentType:
     )
 
     # Tool: Create booking
+    # Idempotency is handled server-side using conversation_id + starts_at + staff_id
     create_booking = (
         Tool.webhook(
             "create_booking",
@@ -136,7 +135,7 @@ def build_agent() -> AgentType:
             )
         )
         .header("X-API-Key", Header.secret("voicedesk_api_key"))
-        .header("Idempotency-Key", Header.variable("idempotency_key"))
+        .header("X-Conversation-ID", Header.variable("system__conversation_id"))
         .assign("booking_id", "booking.id")
         .assign("booking_status", "booking.status")
         .options(response_timeout_secs=15)
@@ -182,15 +181,53 @@ def build_agent() -> AgentType:
         .options(response_timeout_secs=10)
     )
 
-    # Tool: Request human handoff
-    request_handoff = (
+    # Tool: Create customer
+    # For new callers who want to book an appointment
+    create_customer = (
         Tool.webhook(
-            "request_handoff",
-            "Transfer the call to a human staff member. Use when: "
-            "1) The caller explicitly asks for a human, "
-            "2) You cannot help with their request, "
-            "3) The caller seems frustrated, "
-            "4) They have complex medical or billing questions.",
+            "create_customer",
+            "Register a new customer. Use when: "
+            "1) Customer lookup returns not found, AND "
+            "2) The caller wants to book an appointment. "
+            "Ask for their name before creating the customer record.",
+        )
+        .post(f"{base_url}/customers")
+        .body(
+            Schema.object()
+            .property(
+                "name",
+                Schema.string().describe("The caller's full name"),
+            )
+            .property(
+                "phone",
+                Schema.string()
+                .from_variable("system__caller_id")
+                .describe("The caller's phone number (automatically provided)"),
+            )
+            .property(
+                "email",
+                Schema.string().describe("The caller's email address (optional)").optional(),
+            )
+            .property(
+                "preferred_language",
+                Schema.string()
+                .describe("Preferred language (e.g., 'en', 'zh')")
+                .optional(),
+            )
+        )
+        .header("X-API-Key", Header.secret("voicedesk_api_key"))
+        .assign("customer_id", "customer_id")
+        .assign("customer_name", "name")
+        .options(response_timeout_secs=10)
+    )
+
+    # Tool: Log handoff request (before transfer)
+    # This notifies our backend before the actual SIP transfer happens
+    log_handoff = (
+        Tool.webhook(
+            "log_handoff",
+            "Log a handoff request to the backend for tracking. "
+            "Call this BEFORE using transfer_to_number to record the transfer reason.",
         )
         .post(f"{base_url}/handoff")
         .body(
@@ -207,7 +244,7 @@ def build_agent() -> AgentType:
             .property("customer_id", Schema.string().from_variable("customer_id").optional())
         )
         .header("X-API-Key", Header.secret("voicedesk_api_key"))
-        .options(response_timeout_secs=10)
+        .options(response_timeout_secs=5)
     )
 
     # Build the agent
@@ -235,6 +272,11 @@ has different durations. Check availability for specific services when asked.
 - Always confirm the caller has selected a time that works for them
 
 ## When to Transfer to Human
+When you need to transfer to a human:
+1. First call log_handoff to record the reason
+2. Then use transfer_to_number to perform the actual SIP transfer
+
+Transfer when:
 - Caller explicitly requests to speak with a person
 - Complex medical questions or concerns
 - Billing disputes or insurance questions
@@ -249,23 +291,23 @@ has different durations. Check availability for specific services when asked.
         temperature=0.7,
         tools=[
             lookup_customer,
+            create_customer,
             check_availability,
             create_booking,
             reschedule_booking,
             cancel_booking,
-            request_handoff,
+            log_handoff,
             SystemTool.end_call(),
+            # Enable automatic language detection (English and Chinese)
+            SystemTool.language_detection(),
+            # SIP REFER transfer to staff line
+            # The transfer number is configured in the ElevenLabs dashboard
+            # under Phone Numbers → SIP Trunk → Transfer settings
+            SystemTool.transfer_to_number(),
         ],
         conversation_config={
-            "agent": {
-                "language_detection": {
-                    "enabled": True,
-                    "languages": ["en", "zh"],
-                }
-            },
             "turn": {
                 "turn_timeout": 15,
-                "silence_timeout": 10,
             },
         },
         platform_settings={

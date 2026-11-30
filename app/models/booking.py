@@ -14,8 +14,9 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import UUID, ExcludeConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -124,20 +125,29 @@ class Booking(Base):
         ),
         # Unique constraint on idempotency key when not null
         UniqueConstraint("idempotency_key", name="uq_booking_idempotency_key"),
+        # Exclusion constraint: prevent overlapping bookings for the same staff member
+        # Uses GiST index on (staff_id, time_range) where status is not cancelled
+        ExcludeConstraint(
+            ("staff_id", "="),
+            (text("tstzrange(starts_at, ends_at)"), "&&"),
+            name="bookings_no_overlap",
+            where=text("status != 'cancelled'"),
+            using="gist",
+        ),
         # Index for overlap queries: find bookings for a staff member in a time range
         Index(
             "ix_bookings_staff_time",
             "staff_id",
             "starts_at",
             "ends_at",
-            postgresql_where="status NOT IN ('cancelled')",
+            postgresql_where=text("status NOT IN ('cancelled')"),
         ),
         # Index for customer upcoming bookings
         Index(
             "ix_bookings_customer_upcoming",
             "customer_id",
             "starts_at",
-            postgresql_where="status NOT IN ('cancelled', 'completed', 'no_show')",
+            postgresql_where=text("status NOT IN ('cancelled', 'completed', 'no_show')"),
         ),
     )
 

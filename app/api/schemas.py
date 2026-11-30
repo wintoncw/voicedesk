@@ -61,6 +61,16 @@ class BookingResponse(BaseModel):
     staff_name: str | None = None
 
 
+class CustomerCreate(BaseModel):
+    """Request to create a new customer."""
+
+    name: str = Field(..., min_length=1, max_length=200)
+    phone: str = Field(..., description="Phone number in E.164 format (e.g., +14155551234)")
+    email: str | None = Field(None, max_length=200)
+    preferred_language: str = Field("en", max_length=10)
+    notes: str | None = None
+
+
 class CustomerLookupResponse(BaseModel):
     """Customer lookup response."""
 
@@ -71,6 +81,17 @@ class CustomerLookupResponse(BaseModel):
     preferred_language: str
     notes: str | None = None
     upcoming_bookings: list[dict[str, Any]]
+
+
+class CustomerCreateResponse(BaseModel):
+    """Response after creating a customer."""
+
+    customer_id: str
+    name: str
+    phone: str
+    email: str | None = None
+    preferred_language: str
+    message: str = "Customer created successfully"
 
 
 class HandoffRequest(BaseModel):

@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Voice AI receptionist built on ElevenLabs Agents"
 readme = "README.md"
 license = "MIT"
-authors = [{ name = "Winton Chiu" }]
+authors = [{ name = "Winton Choi" }]
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115.0",
@@ -18,7 +18,7 @@ dependencies = [
     "httpx>=0.28.0",
     "tenacity>=9.0.0",
     "structlog>=24.4.0",
-    "elevenlabs>=1.17.0",
+    "elevenlabs>=2.80,<3",
     "python-multipart>=0.0.17",
 ]
 

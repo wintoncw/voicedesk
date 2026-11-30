@@ -5,7 +5,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -22,6 +22,28 @@ from app.core.logging import get_logger
 from app.models import Booking, BookingStatus, Customer, Service, Staff
 
 logger = get_logger(__name__)
+
+# PostgreSQL error codes for booking conflicts
+EXCLUSION_VIOLATION = "23P01"  # Exclusion constraint violation
+DEADLOCK_DETECTED = "40P01"  # Deadlock during concurrent operations
+
+
+def _get_pg_error_code(exc: DBAPIError | IntegrityError) -> str | None:
+    """Extract PostgreSQL error code from an exception."""
+    if exc.orig is not None and hasattr(exc.orig, "sqlstate"):
+        return str(exc.orig.sqlstate)
+    return None
+
+
+def _is_exclusion_violation(exc: DBAPIError | IntegrityError) -> bool:
+    """Check if exception is an exclusion constraint violation."""
+    return _get_pg_error_code(exc) == EXCLUSION_VIOLATION
+
+
+def _is_deadlock_or_exclusion(exc: DBAPIError) -> bool:
+    """Check if exception is a deadlock or exclusion violation."""
+    code = _get_pg_error_code(exc)
+    return code in (DEADLOCK_DETECTED, EXCLUSION_VIOLATION)
 
 
 class BookingService:
@@ -85,13 +107,23 @@ class BookingService:
         bookings_result = await self.db.execute(bookings_query)
         existing_bookings = list(bookings_result.scalars().all())
 
-        # Build booking map by staff and time
-        booked_slots: dict[str, set[datetime]] = {s.id: set() for s in staff_members}
+        # Build booking intervals by staff for overlap checking
+        # We store (starts_at, ends_at) tuples for proper interval overlap detection
+        staff_bookings: dict[str, list[tuple[datetime, datetime]]] = {
+            s.id: [] for s in staff_members
+        }
         for booking in existing_bookings:
-            slot_time = booking.starts_at
-            while slot_time < booking.ends_at:
-                booked_slots[booking.staff_id].add(slot_time)
-                slot_time += timedelta(minutes=self.settings.slot_duration_minutes)
+            staff_bookings[booking.staff_id].append((booking.starts_at, booking.ends_at))
+
+        def slot_overlaps(
+            staff_id: str, slot_start: datetime, slot_end: datetime
+        ) -> bool:
+            """Check if a slot overlaps with any existing booking for this staff."""
+            for booked_start, booked_end in staff_bookings[staff_id]:
+                # Overlap occurs if: slot_start < booked_end AND slot_end > booked_start
+                if slot_start < booked_end and slot_end > booked_start:
+                    return True
+            return False
 
         # Generate available slots
         available: list[dict[str, Any]] = []
@@ -120,15 +152,18 @@ class BookingService:
                     )
 
                     while slot + timedelta(minutes=service_duration) <= period_end:
-                        if slot not in booked_slots[staff.id] and slot > datetime.now(self.tz):
+                        slot_end = slot + timedelta(minutes=service_duration)
+                        # Check both: slot is in future AND doesn't overlap any existing booking
+                        if (
+                            slot > datetime.now(self.tz)
+                            and not slot_overlaps(staff.id, slot, slot_end)
+                        ):
                             available.append(
                                 {
                                     "staff_id": staff.id,
                                     "staff_name": staff.name,
                                     "starts_at": slot.isoformat(),
-                                    "ends_at": (
-                                        slot + timedelta(minutes=service_duration)
-                                    ).isoformat(),
+                                    "ends_at": slot_end.isoformat(),
                                     "duration_minutes": service_duration,
                                 }
                             )
@@ -218,8 +253,11 @@ class BookingService:
         if not service or not service.is_active:
             raise ServiceNotFoundError(service_id)
 
-        # Validate staff
-        staff = await self.db.get(Staff, staff_id)
+        # Lock the staff row to serialize concurrent booking attempts
+        # This prevents race conditions where multiple requests pass the availability check
+        staff_query = select(Staff).where(Staff.id == staff_id).with_for_update()
+        staff_result = await self.db.execute(staff_query)
+        staff = staff_result.scalar_one_or_none()
         if not staff or not staff.is_active:
             raise StaffUnavailableError(staff_id, "not available")
 
@@ -255,7 +293,14 @@ class BookingService:
             error_msg = str(e.orig) if e.orig else str(e)
             if "idempotency_key" in error_msg:
                 raise IdempotencyConflictError(idempotency_key or "unknown") from None
-            if "bookings_no_overlap" in error_msg:
+            if "bookings_no_overlap" in error_msg or _is_exclusion_violation(e):
+                raise SlotUnavailableError(
+                    starts_at.isoformat(), "conflicts with another booking"
+                ) from None
+            raise
+        except DBAPIError as e:
+            await self.db.rollback()
+            if _is_deadlock_or_exclusion(e):
                 raise SlotUnavailableError(
                     starts_at.isoformat(), "conflicts with another booking"
                 ) from None
@@ -330,7 +375,14 @@ class BookingService:
         except IntegrityError as e:
             await self.db.rollback()
             error_msg = str(e.orig) if e.orig else str(e)
-            if "bookings_no_overlap" in error_msg:
+            if "bookings_no_overlap" in error_msg or _is_exclusion_violation(e):
+                raise SlotUnavailableError(
+                    new_starts_at.isoformat(), "conflicts with another booking"
+                ) from None
+            raise
+        except DBAPIError as e:
+            await self.db.rollback()
+            if _is_deadlock_or_exclusion(e):
                 raise SlotUnavailableError(
                     new_starts_at.isoformat(), "conflicts with another booking"
                 ) from None

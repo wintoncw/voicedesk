@@ -3,8 +3,12 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import PostgresDsn, computed_field
+from pydantic import PostgresDsn, computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Default/placeholder values that must be changed in production
+DEFAULT_API_KEY = "change-me-in-production"
+MIN_SECRET_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -95,6 +99,47 @@ class Settings(BaseSettings):
     business_timezone: str = "America/Los_Angeles"
     slot_duration_minutes: int = 30
     booking_window_days: int = 14
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        """Ensure secure secrets are configured in production.
+
+        In non-development environments, rejects:
+        - Default API key
+        - API key shorter than 32 characters
+        - Empty webhook secret (if ElevenLabs integration is configured)
+        """
+        if self.app_env == "development":
+            return self
+
+        errors: list[str] = []
+
+        # Check API key is not default
+        if self.api_secret_key == DEFAULT_API_KEY:
+            errors.append(
+                f"API_SECRET_KEY must be changed from default in {self.app_env} environment"
+            )
+
+        # Check API key minimum length
+        if len(self.api_secret_key) < MIN_SECRET_LENGTH:
+            errors.append(
+                f"API_SECRET_KEY must be at least {MIN_SECRET_LENGTH} characters "
+                f"in {self.app_env} environment"
+            )
+
+        # Check webhook secret if ElevenLabs is configured
+        if self.elevenlabs_api_key and not self.elevenlabs_webhook_secret:
+            errors.append(
+                "ELEVENLABS_WEBHOOK_SECRET must be set when ELEVENLABS_API_KEY is configured "
+                f"in {self.app_env} environment"
+            )
+
+        if errors:
+            raise ValueError(
+                f"Security configuration errors in {self.app_env}:\n- " + "\n- ".join(errors)
+            )
+
+        return self
 
 
 @lru_cache
