@@ -1,13 +1,11 @@
 """Pytest configuration and fixtures."""
 
-import asyncio
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
-from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -34,21 +32,12 @@ def get_test_settings() -> Settings:
 
 
 @pytest.fixture(scope="session")
-def event_loop() -> Generator[asyncio.AbstractEventLoop, None, None]:
-    """Create event loop for async tests."""
-    policy = asyncio.get_event_loop_policy()
-    loop = policy.new_event_loop()
-    yield loop
-    loop.close()
-
-
-@pytest.fixture(scope="session")
 def settings() -> Settings:
     """Test settings fixture."""
     return get_test_settings()
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
 async def async_engine(settings: Settings) -> AsyncGenerator[Any, None]:
     """Create async database engine for tests."""
     engine = create_async_engine(
@@ -81,48 +70,6 @@ async def db_session(async_engine: Any) -> AsyncGenerator[AsyncSession, None]:
     async with session_maker() as session:
         yield session
         await session.rollback()
-
-
-@pytest.fixture
-def override_get_db(db_session: AsyncSession) -> Any:
-    """Override the get_db dependency."""
-
-    async def _override() -> AsyncGenerator[AsyncSession, None]:
-        yield db_session
-
-    return _override
-
-
-@pytest.fixture
-def override_get_settings(settings: Settings) -> Any:
-    """Override the get_settings dependency."""
-
-    def _override() -> Settings:
-        return settings
-
-    return _override
-
-
-@pytest.fixture
-def client(
-    db_session: AsyncSession,
-    settings: Settings,
-) -> Generator[TestClient, None, None]:
-    """Create test client with overridden dependencies."""
-
-    async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
-        yield db_session
-
-    def override_get_settings() -> Settings:
-        return settings
-
-    app.dependency_overrides[get_db] = override_get_db
-    app.dependency_overrides[get_settings] = override_get_settings
-
-    with TestClient(app, raise_server_exceptions=False) as c:
-        yield c
-
-    app.dependency_overrides.clear()
 
 
 @pytest.fixture

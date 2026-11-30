@@ -2,7 +2,7 @@
 
 import json
 
-from fastapi.testclient import TestClient
+from httpx import AsyncClient
 
 from app.core.security import compute_hmac_signature, verify_hmac_signature
 
@@ -56,9 +56,9 @@ class TestHmacSignature:
 class TestWebhookEndpoint:
     """Tests for the webhook endpoint."""
 
-    def test_missing_signature(self, client: TestClient) -> None:
+    async def test_missing_signature(self, async_client: AsyncClient) -> None:
         """Test webhook without signature is rejected."""
-        response = client.post(
+        response = await async_client.post(
             "/webhooks/elevenlabs/post-call",
             json={"conversation_id": "test-123"},
         )
@@ -66,9 +66,9 @@ class TestWebhookEndpoint:
         assert response.status_code == 401
         assert response.json()["detail"]["error"] == "missing_signature"
 
-    def test_invalid_signature(self, client: TestClient) -> None:
+    async def test_invalid_signature(self, async_client: AsyncClient) -> None:
         """Test webhook with invalid signature is rejected."""
-        response = client.post(
+        response = await async_client.post(
             "/webhooks/elevenlabs/post-call",
             json={"conversation_id": "test-123"},
             headers={"X-ElevenLabs-Signature": "invalid-signature"},
@@ -77,13 +77,13 @@ class TestWebhookEndpoint:
         assert response.status_code == 401
         assert response.json()["detail"]["error"] == "invalid_signature"
 
-    def test_valid_signature(self, client: TestClient) -> None:
+    async def test_valid_signature(self, async_client: AsyncClient) -> None:
         """Test webhook with valid signature is accepted."""
         payload = {"conversation_id": "test-123"}
         payload_bytes = json.dumps(payload).encode()
         signature = compute_hmac_signature(payload_bytes, "test-webhook-secret")
 
-        response = client.post(
+        response = await async_client.post(
             "/webhooks/elevenlabs/post-call",
             content=payload_bytes,
             headers={
@@ -95,7 +95,7 @@ class TestWebhookEndpoint:
         assert response.status_code == 200
         assert response.json()["status"] in ["processed", "already_processed"]
 
-    def test_idempotent_webhook_processing(self, client: TestClient) -> None:
+    async def test_idempotent_webhook_processing(self, async_client: AsyncClient) -> None:
         """Test that same webhook is processed only once."""
         payload = {"conversation_id": "idempotent-test-123"}
         payload_bytes = json.dumps(payload).encode()
@@ -106,7 +106,7 @@ class TestWebhookEndpoint:
         }
 
         # First request
-        response1 = client.post(
+        response1 = await async_client.post(
             "/webhooks/elevenlabs/post-call",
             content=payload_bytes,
             headers=headers,
@@ -114,7 +114,7 @@ class TestWebhookEndpoint:
         assert response1.status_code == 200
 
         # Second request with same conversation_id
-        response2 = client.post(
+        response2 = await async_client.post(
             "/webhooks/elevenlabs/post-call",
             content=payload_bytes,
             headers=headers,

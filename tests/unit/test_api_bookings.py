@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from fastapi.testclient import TestClient
+from httpx import AsyncClient
 
 from app.models import Customer, Service, Staff
 
@@ -13,13 +13,13 @@ tz = ZoneInfo("America/Los_Angeles")
 class TestAvailabilityEndpoint:
     """Tests for GET /bookings/availability."""
 
-    def test_get_availability(
+    async def test_get_availability(
         self,
-        client: TestClient,
+        async_client: AsyncClient,
         auth_headers: dict[str, str],
     ) -> None:
         """Test getting availability."""
-        response = client.get(
+        response = await async_client.get(
             "/bookings/availability",
             headers=auth_headers,
         )
@@ -29,13 +29,13 @@ class TestAvailabilityEndpoint:
         assert "slots" in data
         assert "days_checked" in data
 
-    def test_get_availability_with_params(
+    async def test_get_availability_with_params(
         self,
-        client: TestClient,
+        async_client: AsyncClient,
         auth_headers: dict[str, str],
     ) -> None:
         """Test availability with filter params."""
-        response = client.get(
+        response = await async_client.get(
             "/bookings/availability",
             params={"days": 3},
             headers=auth_headers,
@@ -50,7 +50,7 @@ class TestCreateBookingEndpoint:
 
     async def test_create_booking(
         self,
-        client: TestClient,
+        async_client: AsyncClient,
         auth_headers: dict[str, str],
         sample_customer: Customer,
         sample_service: Service,
@@ -58,7 +58,7 @@ class TestCreateBookingEndpoint:
         future_datetime: datetime,
     ) -> None:
         """Test creating a booking."""
-        response = client.post(
+        response = await async_client.post(
             "/bookings",
             json={
                 "customer_id": sample_customer.id,
@@ -76,7 +76,7 @@ class TestCreateBookingEndpoint:
 
     async def test_create_booking_with_idempotency(
         self,
-        client: TestClient,
+        async_client: AsyncClient,
         auth_headers: dict[str, str],
         sample_customer: Customer,
         sample_service: Service,
@@ -86,7 +86,7 @@ class TestCreateBookingEndpoint:
         """Test idempotent booking creation."""
         headers = {**auth_headers, "Idempotency-Key": "test-idemp-key"}
 
-        response1 = client.post(
+        response1 = await async_client.post(
             "/bookings",
             json={
                 "customer_id": sample_customer.id,
@@ -97,7 +97,7 @@ class TestCreateBookingEndpoint:
             headers=headers,
         )
 
-        response2 = client.post(
+        response2 = await async_client.post(
             "/bookings",
             json={
                 "customer_id": sample_customer.id,
@@ -118,7 +118,7 @@ class TestRescheduleBookingEndpoint:
 
     async def test_reschedule_booking(
         self,
-        client: TestClient,
+        async_client: AsyncClient,
         auth_headers: dict[str, str],
         sample_customer: Customer,
         sample_service: Service,
@@ -127,7 +127,7 @@ class TestRescheduleBookingEndpoint:
     ) -> None:
         """Test rescheduling a booking."""
         # Create booking
-        create_response = client.post(
+        create_response = await async_client.post(
             "/bookings",
             json={
                 "customer_id": sample_customer.id,
@@ -141,7 +141,7 @@ class TestRescheduleBookingEndpoint:
 
         # Reschedule
         new_time = future_datetime + timedelta(days=1)
-        response = client.patch(
+        response = await async_client.patch(
             f"/bookings/{booking_id}",
             json={"new_starts_at": new_time.isoformat()},
             headers=auth_headers,
@@ -156,7 +156,7 @@ class TestCancelBookingEndpoint:
 
     async def test_cancel_booking(
         self,
-        client: TestClient,
+        async_client: AsyncClient,
         auth_headers: dict[str, str],
         sample_customer: Customer,
         sample_service: Service,
@@ -165,7 +165,7 @@ class TestCancelBookingEndpoint:
     ) -> None:
         """Test cancelling a booking."""
         # Create booking
-        create_response = client.post(
+        create_response = await async_client.post(
             "/bookings",
             json={
                 "customer_id": sample_customer.id,
@@ -178,7 +178,7 @@ class TestCancelBookingEndpoint:
         booking_id = create_response.json()["id"]
 
         # Cancel
-        response = client.delete(
+        response = await async_client.delete(
             f"/bookings/{booking_id}",
             params={"reason": "Changed plans"},
             headers=auth_headers,
