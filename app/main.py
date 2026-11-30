@@ -43,6 +43,11 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if settings.debug else None,
     )
 
+    # Add reliability middleware (latency logging, request IDs)
+    from app.core.middleware import add_reliability_middleware
+
+    add_reliability_middleware(app)
+
     app.include_router(api_router)
 
     @app.exception_handler(VoiceDeskError)
