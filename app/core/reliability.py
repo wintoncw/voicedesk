@@ -64,7 +64,11 @@ def with_retry(
     max_attempts: int = 3,
     min_wait: float = 1.0,
     max_wait: float = 10.0,
-    retry_on: tuple[type[Exception], ...] = (ServiceUnavailableError, ConnectionError, TimeoutError),
+    retry_on: tuple[type[Exception], ...] = (
+        ServiceUnavailableError,
+        ConnectionError,
+        TimeoutError,
+    ),
 ) -> Callable[[Callable[P, Awaitable[T]]], Callable[P, Awaitable[T]]]:
     """Decorator to retry async functions with exponential backoff.
 
@@ -163,6 +167,7 @@ class LatencyTracker:
 
     async def __aenter__(self) -> LatencyTracker:
         import time
+
         self.start_time = time.perf_counter()
         return self
 
@@ -173,6 +178,7 @@ class LatencyTracker:
         exc_tb: object,
     ) -> None:
         import time
+
         self.duration_ms = (time.perf_counter() - self.start_time) * 1000
 
         log_data = {
