@@ -80,11 +80,14 @@ class TestWebhookEndpoint:
     async def test_valid_signature(self, async_client: AsyncClient) -> None:
         """Test webhook with valid signature is accepted."""
         # Send proper ElevenLabs post-call webhook format
+        # Format: {"type": "<event_type>", "data": {...}}
         payload = {
-            "event_type": "post_call_transcription",
-            "conversation_id": "test-valid-sig-123",
-            "metadata": {},
-            "transcript": "",
+            "type": "post_call_transcription",
+            "data": {
+                "conversation_id": "test-valid-sig-123",
+                "metadata": {},
+                "transcript": [],
+            },
         }
         payload_bytes = json.dumps(payload).encode()
         signature = compute_hmac_signature(payload_bytes, "test-webhook-secret")
@@ -104,11 +107,14 @@ class TestWebhookEndpoint:
     async def test_idempotent_webhook_processing(self, async_client: AsyncClient) -> None:
         """Test that same webhook is processed only once."""
         # Send proper ElevenLabs post-call webhook format
+        # Format: {"type": "<event_type>", "data": {...}}
         payload = {
-            "event_type": "post_call_transcription",
-            "conversation_id": "idempotent-test-456",
-            "metadata": {},
-            "transcript": "",
+            "type": "post_call_transcription",
+            "data": {
+                "conversation_id": "idempotent-test-456",
+                "metadata": {},
+                "transcript": [],
+            },
         }
         payload_bytes = json.dumps(payload).encode()
         signature = compute_hmac_signature(payload_bytes, "test-webhook-secret")
