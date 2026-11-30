@@ -16,8 +16,9 @@ class TestPhoneNormalization:
         assert normalize_phone("4155551234") == "+14155551234"
 
     def test_normalize_with_country_code(self) -> None:
-        """Test normalizing number with country code."""
-        assert normalize_phone("14155551234") == "+114155551234"
+        """Test normalizing 11-digit US number (1 + 10 digits)."""
+        # 11 digits starting with 1 is a US number with country code
+        assert normalize_phone("14155551234") == "+14155551234"
 
     def test_normalize_with_plus(self) -> None:
         """Test normalizing number with plus sign."""

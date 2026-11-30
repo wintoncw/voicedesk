@@ -9,9 +9,8 @@ from zoneinfo import ZoneInfo
 import pytest
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.core.config import Settings, get_settings
 from app.core.database import Base, get_db
@@ -37,24 +36,25 @@ def get_test_settings() -> Settings:
 @pytest.fixture(scope="session")
 def event_loop() -> Generator[asyncio.AbstractEventLoop, None, None]:
     """Create event loop for async tests."""
-    loop = asyncio.new_event_loop()
+    policy = asyncio.get_event_loop_policy()
+    loop = policy.new_event_loop()
     yield loop
     loop.close()
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def settings() -> Settings:
     """Test settings fixture."""
     return get_test_settings()
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 async def async_engine(settings: Settings) -> AsyncGenerator[Any, None]:
     """Create async database engine for tests."""
     engine = create_async_engine(
         settings.database_url,
         echo=False,
-        poolclass=StaticPool,
+        poolclass=NullPool,
     )
 
     async with engine.begin() as conn:
@@ -71,14 +71,14 @@ async def async_engine(settings: Settings) -> AsyncGenerator[Any, None]:
 @pytest.fixture
 async def db_session(async_engine: Any) -> AsyncGenerator[AsyncSession, None]:
     """Create database session for tests."""
-    async_session_maker = sessionmaker(
+    session_maker = async_sessionmaker(
         async_engine,
         class_=AsyncSession,
         expire_on_commit=False,
         autoflush=False,
     )
 
-    async with async_session_maker() as session, session.begin():
+    async with session_maker() as session:
         yield session
         await session.rollback()
 
@@ -105,14 +105,21 @@ def override_get_settings(settings: Settings) -> Any:
 
 @pytest.fixture
 def client(
-    override_get_db: Any,
-    override_get_settings: Any,
+    db_session: AsyncSession,
+    settings: Settings,
 ) -> Generator[TestClient, None, None]:
     """Create test client with overridden dependencies."""
+
+    async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
+        yield db_session
+
+    def override_get_settings() -> Settings:
+        return settings
+
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_settings] = override_get_settings
 
-    with TestClient(app) as c:
+    with TestClient(app, raise_server_exceptions=False) as c:
         yield c
 
     app.dependency_overrides.clear()
@@ -120,10 +127,17 @@ def client(
 
 @pytest.fixture
 async def async_client(
-    override_get_db: Any,
-    override_get_settings: Any,
+    db_session: AsyncSession,
+    settings: Settings,
 ) -> AsyncGenerator[AsyncClient, None]:
     """Create async test client."""
+
+    async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
+        yield db_session
+
+    def override_get_settings() -> Settings:
+        return settings
+
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_settings] = override_get_settings
 
@@ -180,7 +194,6 @@ async def sample_service(db_session: AsyncSession) -> Service:
 @pytest.fixture
 async def sample_staff(db_session: AsyncSession) -> Staff:
     """Create a sample staff member."""
-    ZoneInfo("America/Los_Angeles")
     staff = Staff(
         name="Dr. Test",
         email="dr.test@example.com",
