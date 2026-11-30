@@ -46,6 +46,11 @@ class CallLog(Base):
         index=True,
         nullable=True,
     )
+    elevenlabs_agent_id: Mapped[str | None] = mapped_column(
+        String(100),
+        index=True,
+        nullable=True,
+    )
     twilio_call_sid: Mapped[str | None] = mapped_column(
         String(50),
         unique=True,

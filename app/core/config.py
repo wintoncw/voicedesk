@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     elevenlabs_agent_id: str = ""
     elevenlabs_webhook_secret: str = ""
 
+    # Webhook configuration (for ElevenLabs tool callbacks)
+    webhook_base_url: str = "http://localhost:8000"  # Override in production
+
     # SIP Trunk / Telephony (provider-agnostic)
     # Primary provider is Zadarma with SIP forwarding to ElevenLabs
     sip_phone_number: str = ""  # E.164 format, e.g., +14155551234
