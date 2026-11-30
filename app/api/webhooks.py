@@ -14,6 +14,7 @@ References:
     https://elevenlabs.io/docs/eleven-agents/workflows/post-call-webhooks
 """
 
+import json
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -86,8 +87,6 @@ async def verify_elevenlabs_signature(
             pass
 
     # Fallback: Manual HMAC verification (for mock mode or SDK issues)
-    import json
-
     from app.core.security import verify_hmac_signature
 
     # ElevenLabs signature format: "t=<timestamp>,v1=<signature>"
@@ -244,12 +243,18 @@ async def handle_post_call_webhook(
             logger.info("customer_not_found_for_call", phone=caller_phone)
 
     # Create call log entry
+    # Transcript is a list of turns - serialize to JSON for storage
+    raw_transcript = data.get("transcript")
+    transcript_str: str | None = None
+    if raw_transcript:
+        transcript_str = json.dumps(raw_transcript)
+
     call_log = CallLog(
         elevenlabs_conversation_id=conversation_id,
         elevenlabs_agent_id=data.get("agent_id"),
         customer_id=customer_id,
         caller_phone=caller_phone,
-        transcript=data.get("transcript"),
+        transcript=transcript_str,
         summary=_extract_summary(data),
         tool_calls=_extract_tool_calls(data),
         agent_metadata={
