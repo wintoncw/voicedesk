@@ -1,6 +1,7 @@
 """Pytest configuration and fixtures."""
 
 import asyncio
+import os
 from collections.abc import AsyncGenerator
 from datetime import datetime, timedelta
 from typing import Any
@@ -22,7 +23,7 @@ def get_test_settings() -> Settings:
     """Get settings configured for testing."""
     return Settings(
         postgres_host="localhost",
-        postgres_port=5432,
+        postgres_port=int(os.environ.get("POSTGRES_PORT", "5432")),
         postgres_user="voicedesk",
         postgres_password="voicedesk",
         postgres_db="voicedesk_test",
