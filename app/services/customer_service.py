@@ -1,11 +1,13 @@
 """Customer service for lookup and management."""
 
-import re
 from typing import Any
 
+import phonenumbers
+from phonenumbers import NumberParseException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.exceptions import CustomerNotFoundError
 from app.core.logging import get_logger
 from app.core.masking import mask_phone
@@ -14,47 +16,33 @@ from app.models import Customer
 logger = get_logger(__name__)
 
 
-def normalize_phone(phone: str) -> str:
-    """Normalize phone number to E.164 format.
+def normalize_phone(phone: str, default_region: str | None = None) -> str:
+    """Normalize phone number to E.164 format using phonenumbers.
 
-    Accepts various input formats and normalizes to E.164 (+<country><number>).
-    For ambiguous 10-digit numbers, assumes US (+1).
+    Accepts various input formats. Local numbers without a country code
+    are interpreted using DEFAULT_PHONE_REGION (or the provided region).
 
-    Examples:
-        "415-555-1234" -> "+14155551234" (US assumed)
-        "+44 20 7946 0958" -> "+442079460958" (UK)
-        "86 138 0013 8000" -> "+8613800138000" (China)
-        "1-415-555-1234" -> "+14155551234" (US explicit)
+    Examples (DEFAULT_PHONE_REGION=US):
+        "415-555-1234" -> "+14155551234"
+        "+44 20 7946 0958" -> "+442079460958"
+
+    Examples (DEFAULT_PHONE_REGION=HK):
+        "9123 4567" -> "+85291234567"
     """
-    # Remove all non-digit characters except leading +
-    if phone.startswith("+"):
-        digits = "+" + re.sub(r"\D", "", phone[1:])
-    else:
-        digits = re.sub(r"\D", "", phone)
+    region = default_region or get_settings().default_phone_region
 
-    # If already starts with +, return as-is (already E.164)
+    try:
+        parsed = phonenumbers.parse(phone, region)
+        if phonenumbers.is_possible_number(parsed):
+            return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
+    except NumberParseException:
+        pass
+
+    # Fallback: strip non-digits and add + if missing
+    digits = "".join(c for c in phone if c.isdigit() or c == "+")
     if digits.startswith("+"):
         return digits
-
-    # Handle country codes embedded in the number
-    # US/Canada: 1 + 10 digits
-    if len(digits) == 11 and digits.startswith("1"):
-        return "+" + digits
-
-    # UK: 44 + 10 digits
-    if len(digits) == 12 and digits.startswith("44"):
-        return "+" + digits
-
-    # China: 86 + 11 digits
-    if len(digits) == 13 and digits.startswith("86"):
-        return "+" + digits
-
-    # 10-digit number: assume US
-    if len(digits) == 10:
-        return "+1" + digits
-
-    # For other formats, just add + prefix
-    return "+" + digits
+    return "+" + digits if digits else phone
 
 
 class CustomerService:
@@ -80,8 +68,8 @@ class CustomerService:
         result = await self.db.execute(select(Customer).where(Customer.phone == normalized))
         customer = result.scalars().first()
 
-        # Try matching without country code if not found
-        if not customer and normalized.startswith("+1"):
+        # Try matching without country code if not found (legacy data)
+        if not customer and normalized.startswith("+1") and len(normalized) == 12:
             alt_phone = normalized[2:]
             result = await self.db.execute(select(Customer).where(Customer.phone == alt_phone))
             customer = result.scalars().first()

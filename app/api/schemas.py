@@ -1,9 +1,19 @@
 """Pydantic schemas for API requests and responses."""
 
+import uuid
 from datetime import datetime
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+def _validate_uuid(value: str) -> str:
+    """Validate that a string is a UUID; raise ValueError for pydantic → 422."""
+    try:
+        uuid.UUID(value)
+    except ValueError as exc:
+        raise ValueError("must be a valid UUID") from exc
+    return value
 
 
 class AvailabilitySlot(BaseModel):
@@ -33,12 +43,24 @@ class BookingCreate(BaseModel):
     starts_at: datetime
     notes: str | None = None
 
+    @field_validator("customer_id", "service_id", "staff_id")
+    @classmethod
+    def validate_uuid_fields(cls, value: str) -> str:
+        return _validate_uuid(value)
+
 
 class BookingReschedule(BaseModel):
     """Request to reschedule a booking."""
 
     new_starts_at: datetime
     new_staff_id: str | None = None
+
+    @field_validator("new_staff_id")
+    @classmethod
+    def validate_optional_staff_uuid(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        return _validate_uuid(value)
 
 
 class BookingResponse(BaseModel):

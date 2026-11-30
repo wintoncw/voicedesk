@@ -357,3 +357,49 @@ class TestWebhookEndpoint:
             assert response.json()["status"] in ["processed", "already_processed"]
         else:
             assert response.json()["status"] == "ignored"
+
+
+class TestToolResultExtraction:
+    """Two calls to the same tool in one turn each keep their own result."""
+
+    def test_two_calls_same_tool_store_distinct_results(self) -> None:
+        from app.api.webhooks import _extract_tool_calls
+
+        data = {
+            "transcript": [
+                {
+                    "time_in_call_secs": 10,
+                    "tool_calls": [
+                        {
+                            "tool_name": "check_availability",
+                            "tool_id": "workspace-tool-1",
+                            "request_id": "req-1",
+                            "params_as_json": "{}",
+                        },
+                        {
+                            "tool_name": "check_availability",
+                            "tool_id": "workspace-tool-1",
+                            "request_id": "req-2",
+                            "params_as_json": "{}",
+                        },
+                    ],
+                    "tool_results": [
+                        {
+                            "tool_id": "workspace-tool-1",
+                            "request_id": "req-1",
+                            "result_value": "R1",
+                        },
+                        {
+                            "tool_id": "workspace-tool-1",
+                            "request_id": "req-2",
+                            "result_value": "R2",
+                        },
+                    ],
+                }
+            ]
+        }
+
+        calls = _extract_tool_calls(data)
+        assert len(calls) == 2
+        assert calls[0]["result"] == "R1"
+        assert calls[1]["result"] == "R2"

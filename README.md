@@ -52,7 +52,9 @@ flowchart TB
         T3[reschedule_booking]
         T4[cancel_booking]
         T5[lookup_customer]
-        T6[request_handoff]
+        T6[create_customer]
+        T7[log_handoff]
+        T8[transfer_to_number]
     end
 
     ElevenLabs -.->|Calls| Tools
@@ -91,10 +93,10 @@ voicedesk/
 ├── app/                          # FastAPI Application
 │   ├── api/                      # HTTP Endpoints
 │   │   ├── bookings.py           # Booking CRUD (GET/POST/PATCH/DELETE)
-│   │   ├── customers.py          # Customer lookup by phone
-│   │   ├── handoff.py            # Human handoff requests
+│   │   ├── customers.py          # Customer lookup + create
+│   │   ├── handoff.py            # Log handoff request (SIP REFER is agent-side)
 │   │   ├── health.py             # /healthz endpoint
-│   │   ├── admin.py              # Admin dashboard API
+│   │   ├── admin.py              # Admin API (separate ADMIN_API_KEY)
 │   │   ├── webhooks.py           # ElevenLabs post-call webhooks
 │   │   ├── router.py             # Route aggregation
 │   │   └── schemas.py            # Pydantic request/response models
@@ -104,6 +106,7 @@ voicedesk/
 │   │   ├── database.py           # SQLAlchemy async engine + session
 │   │   ├── exceptions.py         # Structured errors with spoken messages
 │   │   ├── logging.py            # structlog JSON logging
+│   │   ├── masking.py            # Phone/email masking for logs
 │   │   ├── security.py           # API key + HMAC verification
 │   │   ├── middleware.py         # Latency logging + request IDs
 │   │   ├── reliability.py        # Retry decorators + timeouts
@@ -131,22 +134,28 @@ voicedesk/
 │
 ├── evals/                        # Evaluation Framework
 │   ├── scenarios.py              # 15 test scenarios
-│   └── runner.py                 # Mock + live evaluation runner
+│   └── runner.py                 # Mock evaluation runner (framework self-test)
 │
 ├── tests/                        # Test Suite
 │   ├── unit/                     # Unit tests (require database)
 │   │   ├── test_booking_service.py
 │   │   ├── test_customer_service.py
 │   │   ├── test_api_bookings.py
+│   │   ├── test_api_customers.py
 │   │   ├── test_auth.py
+│   │   ├── test_config.py
+│   │   ├── test_masking.py
 │   │   └── test_webhooks.py
+│   ├── integration/              # Per-request session API tests
+│   │   └── test_booking_flow.py  # New caller → create → book; ownership
 │   ├── chaos/                    # Reliability tests
 │   │   └── test_reliability.py   # Retry, concurrent booking race tests
 │   └── conftest.py               # pytest fixtures
 │
 ├── alembic/                      # Database Migrations
 │   └── versions/
-│       └── 001_initial_schema.py
+│       ├── 001_initial_schema.py
+│       └── 002_add_elevenlabs_agent_id.py
 │
 ├── docs/                         # Documentation
 │   ├── telephony-zadarma.md      # Zadarma SIP setup guide
@@ -236,11 +245,14 @@ The API will be available at `http://localhost:8000`. Interactive docs at `/docs
 | `POSTGRES_USER` | Database user | `voicedesk` |
 | `POSTGRES_PASSWORD` | Database password | (required) |
 | `POSTGRES_DB` | Database name | `voicedesk` |
-| `API_SECRET_KEY` | Secret for API authentication | (required) |
+| `API_SECRET_KEY` | Secret for tool API authentication | (required) |
+| `ADMIN_API_KEY` | Separate key for `/admin/*` (falls back to `API_SECRET_KEY`) | |
 | `ELEVENLABS_API_KEY` | ElevenLabs API key | |
 | `ELEVENLABS_AGENT_ID` | ElevenLabs agent ID | |
 | `ELEVENLABS_WEBHOOK_SECRET` | Secret for webhook HMAC | |
 | `SIP_PHONE_NUMBER` | Phone number in E.164 format | |
+| `STAFF_TRANSFER_NUMBER` | Staff line for SIP REFER (real number required outside development) | `+15551234567` (dev only) |
+| `DEFAULT_PHONE_REGION` | ISO region for parsing local phone numbers | `US` |
 | `ZADARMA_PBX_EXTENSION` | Zadarma PBX extension | |
 | `TWILIO_ACCOUNT_SID` | Twilio SID (optional) | |
 | `TWILIO_AUTH_TOKEN` | Twilio auth token (optional) | |
@@ -256,12 +268,13 @@ The API will be available at `http://localhost:8000`. Interactive docs at `/docs
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/bookings/availability` | Check available time slots |
-| `POST` | `/bookings` | Create a booking (supports `Idempotency-Key`) |
+| `POST` | `/bookings` | Create a booking (supports `Idempotency-Key` / `X-Conversation-ID`) |
 | `GET` | `/bookings/{id}` | Get booking details |
-| `PATCH` | `/bookings/{id}` | Reschedule a booking |
-| `DELETE` | `/bookings/{id}` | Cancel a booking |
+| `PATCH` | `/bookings/{id}` | Reschedule (requires `X-Caller-Phone` matching owner) |
+| `DELETE` | `/bookings/{id}` | Cancel (requires `X-Caller-Phone` matching owner) |
 | `GET` | `/customers/lookup?phone=` | Look up customer by phone |
-| `POST` | `/handoff` | Request human handoff |
+| `POST` | `/customers` | Create a new customer |
+| `POST` | `/handoff` | Log a handoff request (SIP REFER is done by the agent tool) |
 
 ### Admin Endpoints (require `X-API-Key` header)
 
@@ -369,6 +382,12 @@ The evaluation runner tests the framework itself (scenario parsing, scorecard ge
 ### Why Structured Errors with "spoken" Field?
 
 Voice agents can't show JSON to callers. Each error includes a human-friendly "spoken" message for the agent to read aloud, maintaining a good user experience even during errors.
+
+### Limitations
+
+- Cancel/reschedule require `X-Caller-Phone` matching the booking owner; GET by booking ID still only needs the tool API key (acceptable for a demo).
+- Rate limiting and retry utilities exist but are not wired into routes by default.
+- Eval runner mock mode tests the framework only; live agent tests use `elevenlabs agents test <agent_id>`.
 
 ## How I'd Roll This Out for a Customer
 

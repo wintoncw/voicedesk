@@ -33,17 +33,23 @@ class TestPhoneNormalization:
     def test_normalize_uk_number(self) -> None:
         """Test normalizing UK phone number."""
         assert normalize_phone("+44 20 7946 0958") == "+442079460958"
-        assert normalize_phone("442079460958") == "+442079460958"
 
     def test_normalize_china_number(self) -> None:
         """Test normalizing China phone number."""
         assert normalize_phone("+86 138 0013 8000") == "+8613800138000"
-        assert normalize_phone("8613800138000") == "+8613800138000"
 
     def test_normalize_e164_passthrough(self) -> None:
         """Test that E.164 format passes through unchanged."""
         assert normalize_phone("+14155551234") == "+14155551234"
         assert normalize_phone("+442079460958") == "+442079460958"
+
+    def test_normalize_local_with_hk_region(self) -> None:
+        """Local HK number with DEFAULT_PHONE_REGION=HK becomes +852…."""
+        assert normalize_phone("9123 4567", default_region="HK") == "+85291234567"
+
+    def test_normalize_local_with_gb_region(self) -> None:
+        """Local UK mobile with region GB becomes +44…."""
+        assert normalize_phone("07700 900123", default_region="GB") == "+447700900123"
 
 
 class TestCustomerLookup:

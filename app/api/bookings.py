@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import (
@@ -18,11 +18,17 @@ from app.api.schemas import (
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.logging import get_logger
+from app.core.masking import mask_phone
 from app.core.security import ApiKeyDep
 from app.services.booking_service import BookingService
+from app.services.customer_service import normalize_phone
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
 logger = get_logger(__name__)
+
+# Use numeric 422 to avoid Starlette HTTP_422_UNPROCESSABLE_ENTITY deprecation
+HTTP_422 = 422
+HTTP_403 = 403
 
 
 def validate_uuid(value: str, field_name: str = "id") -> str:
@@ -43,7 +49,7 @@ def validate_uuid(value: str, field_name: str = "id") -> str:
         return value
     except ValueError:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=HTTP_422,
             detail={
                 "error": "invalid_uuid",
                 "message": f"Invalid UUID format for {field_name}",
@@ -68,6 +74,50 @@ def _booking_to_response(booking: Any) -> BookingResponse:
         service_name=booking.service.name if booking.service else None,
         staff_name=booking.staff.name if booking.staff else None,
     )
+
+
+def _assert_booking_ownership(booking: Any, caller_phone: str | None) -> None:
+    """Require that caller_phone matches the booking's customer phone.
+
+    Raises:
+        HTTPException: 403 if phones don't match
+    """
+    if not caller_phone:
+        raise HTTPException(
+            status_code=HTTP_403,
+            detail={
+                "error": "ownership_required",
+                "message": "X-Caller-Phone header is required to modify a booking",
+                "spoken": "I need to verify your phone number before changing this appointment.",
+            },
+        )
+
+    booking_phone = booking.customer.phone if booking.customer else None
+    if not booking_phone:
+        raise HTTPException(
+            status_code=HTTP_403,
+            detail={
+                "error": "ownership_check_failed",
+                "message": "Booking has no linked customer phone",
+                "spoken": "I couldn't verify ownership of this appointment.",
+            },
+        )
+
+    if normalize_phone(caller_phone) != normalize_phone(booking_phone):
+        logger.warning(
+            "booking_ownership_denied",
+            booking_id=booking.id,
+            caller_phone=mask_phone(caller_phone),
+            booking_phone=mask_phone(booking_phone),
+        )
+        raise HTTPException(
+            status_code=HTTP_403,
+            detail={
+                "error": "ownership_denied",
+                "message": "Caller phone does not match booking owner",
+                "spoken": "I can only change appointments for the phone number that booked them.",
+            },
+        )
 
 
 @router.get("/availability", response_model=AvailabilityResponse)
@@ -197,9 +247,11 @@ async def reschedule_booking(
     _api_key: ApiKeyDep,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
+    caller_phone: Annotated[str | None, Header(alias="X-Caller-Phone")] = None,
 ) -> BookingResponse:
     """Reschedule an existing booking.
 
+    Requires X-Caller-Phone matching the booking's customer phone.
     Changes the appointment time and optionally the staff member.
     """
     validate_uuid(booking_id, "booking")
@@ -210,6 +262,9 @@ async def reschedule_booking(
         new_starts_at = new_starts_at.replace(tzinfo=tz)
 
     service = BookingService(db)
+    existing = await service.get_booking(booking_id)
+    _assert_booking_ownership(existing, caller_phone)
+
     booking = await service.reschedule_booking(
         booking_id=booking_id,
         new_starts_at=new_starts_at,
@@ -227,13 +282,18 @@ async def cancel_booking(
     _api_key: ApiKeyDep,
     db: AsyncSession = Depends(get_db),
     reason: str | None = Query(None, description="Cancellation reason"),
+    caller_phone: Annotated[str | None, Header(alias="X-Caller-Phone")] = None,
 ) -> BookingResponse:
     """Cancel a booking.
 
+    Requires X-Caller-Phone matching the booking's customer phone.
     Marks the booking as cancelled. The slot becomes available again.
     """
     validate_uuid(booking_id, "booking")
     service = BookingService(db)
+    existing = await service.get_booking(booking_id)
+    _assert_booking_ownership(existing, caller_phone)
+
     booking = await service.cancel_booking(booking_id, reason=reason)
 
     logger.info("booking_cancelled_via_api", booking_id=booking_id, reason=reason)

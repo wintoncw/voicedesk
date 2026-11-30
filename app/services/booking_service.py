@@ -233,6 +233,9 @@ class BookingService:
             )
             existing_booking = existing.scalars().first()
             if existing_booking:
+                await self.db.refresh(
+                    existing_booking, attribute_names=["customer", "service", "staff"]
+                )
                 logger.info(
                     "idempotent_booking_returned",
                     idempotency_key=idempotency_key,
@@ -285,6 +288,9 @@ class BookingService:
 
         try:
             await self.db.flush()
+            # Eagerly load relationships so response serialization works
+            # outside the identity map (avoids MissingGreenlet under uvicorn)
+            await self.db.refresh(booking, attribute_names=["customer", "service", "staff"])
         except IntegrityError as e:
             await self.db.rollback()
             error_msg = str(e.orig) if e.orig else str(e)
@@ -369,6 +375,7 @@ class BookingService:
 
         try:
             await self.db.flush()
+            await self.db.refresh(booking, attribute_names=["customer", "service", "staff"])
         except IntegrityError as e:
             await self.db.rollback()
             error_msg = str(e.orig) if e.orig else str(e)
@@ -412,6 +419,7 @@ class BookingService:
             raise BookingNotFoundError(booking_id)
 
         if booking.status == BookingStatus.CANCELLED:
+            await self.db.refresh(booking, attribute_names=["customer", "service", "staff"])
             return booking
 
         booking.status = BookingStatus.CANCELLED
@@ -419,6 +427,7 @@ class BookingService:
             booking.notes = f"{booking.notes or ''}\nCancelled: {reason}".strip()
 
         await self.db.flush()
+        await self.db.refresh(booking, attribute_names=["customer", "service", "staff"])
 
         logger.info("booking_cancelled", booking_id=booking_id, reason=reason)
 
@@ -429,6 +438,7 @@ class BookingService:
         booking = await self.db.get(Booking, booking_id)
         if not booking:
             raise BookingNotFoundError(booking_id)
+        await self.db.refresh(booking, attribute_names=["customer", "service", "staff"])
         return booking
 
     async def get_customer_bookings(
@@ -449,4 +459,7 @@ class BookingService:
 
         query = query.order_by(Booking.starts_at)
         result = await self.db.execute(query)
-        return list(result.scalars().all())
+        bookings = list(result.scalars().all())
+        for booking in bookings:
+            await self.db.refresh(booking, attribute_names=["service", "staff"])
+        return bookings

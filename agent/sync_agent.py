@@ -160,6 +160,7 @@ def build_agent() -> AgentType:
             )
         )
         .header("X-API-Key", Header.secret("voicedesk_api_key"))
+        .header("X-Caller-Phone", Header.variable("system__caller_id"))
         .options(response_timeout_secs=15)
     )
 
@@ -176,6 +177,7 @@ def build_agent() -> AgentType:
             "reason", Schema.string().describe("Why the appointment is being cancelled").optional()
         )
         .header("X-API-Key", Header.secret("voicedesk_api_key"))
+        .header("X-Caller-Phone", Header.variable("system__caller_id"))
         .options(response_timeout_secs=10)
     )
 
@@ -304,6 +306,17 @@ Transfer when:
         conversation_config={
             "turn": {
                 "turn_timeout": 15,
+            },
+            # Mandarin Chinese language preset — required for language_detection to switch
+            "language_presets": {
+                "zh": {
+                    "overrides": {
+                        "agent": {
+                            "language": "zh",
+                            "first_message": f"您好！感谢致电{settings.business_name}。请问有什么可以帮您？",  # noqa: RUF001
+                        }
+                    }
+                }
             },
         },
         platform_settings={

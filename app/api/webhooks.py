@@ -27,6 +27,7 @@ from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.exceptions import CustomerNotFoundError
 from app.core.logging import get_logger
+from app.core.masking import mask_phone
 from app.models import CallLog, CallOutcome
 from app.services.customer_service import CustomerService
 
@@ -256,10 +257,10 @@ async def handle_post_call_webhook(
             logger.info(
                 "customer_linked",
                 customer_id=customer_id,
-                phone=caller_phone,
+                phone=mask_phone(caller_phone),
             )
         except CustomerNotFoundError:
-            logger.info("customer_not_found_for_call", phone=caller_phone)
+            logger.info("customer_not_found_for_call", phone=mask_phone(caller_phone))
 
     # Create call log entry
     # Transcript is a list of turns - serialize to JSON for storage
@@ -325,17 +326,17 @@ def _extract_tool_calls(data: dict[str, Any]) -> list[dict[str, Any]]:
         turn_tool_calls = turn.get("tool_calls", [])
         turn_tool_results = turn.get("tool_results", [])
 
-        # Build a map of tool_id -> result
-        # ElevenLabs uses tool_id or request_id for the tool identifier
-        # and result_value for the result
+        # Key results by request_id (per-call), not tool_id (workspace tool).
+        # Two calls to the same tool in one turn each have a unique request_id.
         results_map: dict[str, Any] = {}
         for tr in turn_tool_results:
-            tool_id = tr.get("tool_id") or tr.get("request_id")
-            if tool_id:
-                results_map[tool_id] = tr.get("result_value")
+            request_id = tr.get("request_id")
+            if request_id:
+                results_map[request_id] = tr.get("result_value")
 
         for tc in turn_tool_calls:
             tool_id = tc.get("tool_id")
+            request_id = tc.get("request_id")
             # ElevenLabs uses params_as_json (JSON string), fallback to parameters
             params = tc.get("params_as_json") or tc.get("parameters")
             # Parse params_as_json if it's a string
@@ -343,12 +344,19 @@ def _extract_tool_calls(data: dict[str, Any]) -> list[dict[str, Any]]:
                 with contextlib.suppress(json.JSONDecodeError):
                     params = json.loads(params)
 
+            result = None
+            if request_id and request_id in results_map:
+                result = results_map[request_id]
+            elif tc.get("result") is not None:
+                result = tc.get("result")
+
             tool_calls.append(
                 {
                     "tool_name": tc.get("tool_name"),
                     "tool_id": tool_id,
+                    "request_id": request_id,
                     "parameters": params,
-                    "result": results_map.get(tool_id) if tool_id else tc.get("result"),
+                    "result": result,
                     "time_in_call_secs": turn.get("time_in_call_secs"),
                 }
             )

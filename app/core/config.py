@@ -9,6 +9,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # Default/placeholder values that must be changed in production
 DEFAULT_API_KEY = "change-me-in-production"
 MIN_SECRET_LENGTH = 32
+PLACEHOLDER_TRANSFER_NUMBER = "+15551234567"
 
 
 class Settings(BaseSettings):
@@ -19,6 +20,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
     # Application
@@ -85,7 +87,7 @@ class Settings(BaseSettings):
     sip_phone_number: str = ""  # E.164 format, e.g., +14155551234
     sip_phone_label: str = ""  # Human-readable label for the number
     sip_inbound_allowed_ips: str = ""  # Comma-separated CIDR blocks (optional)
-    staff_transfer_number: str = "+15551234567"  # Staff line for SIP REFER transfers
+    staff_transfer_number: str = PLACEHOLDER_TRANSFER_NUMBER  # Staff line for SIP REFER
 
     # Zadarma-specific (for outbound calls via ElevenLabs)
     zadarma_pbx_extension: str = ""  # e.g., "123456-100"
@@ -101,6 +103,8 @@ class Settings(BaseSettings):
     business_timezone: str = "America/Los_Angeles"
     slot_duration_minutes: int = 30
     booking_window_days: int = 14
+    # ISO 3166-1 alpha-2 region for parsing local phone numbers (e.g. US, HK, GB)
+    default_phone_region: str = "US"
 
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":
@@ -110,6 +114,7 @@ class Settings(BaseSettings):
         - Default API key
         - API key shorter than 32 characters
         - Empty webhook secret (if ElevenLabs integration is configured)
+        - Placeholder staff transfer number
         """
         if self.app_env == "development":
             return self
@@ -134,6 +139,17 @@ class Settings(BaseSettings):
             errors.append(
                 "ELEVENLABS_WEBHOOK_SECRET must be set when ELEVENLABS_API_KEY is configured "
                 f"in {self.app_env} environment"
+            )
+
+        # Refuse placeholder transfer number in production
+        if (
+            not self.staff_transfer_number
+            or self.staff_transfer_number == PLACEHOLDER_TRANSFER_NUMBER
+            or self.staff_transfer_number.startswith("+1555")
+        ):
+            errors.append(
+                "STAFF_TRANSFER_NUMBER must be set to a real phone number "
+                f"(not a +1555 placeholder) in {self.app_env} environment"
             )
 
         if errors:

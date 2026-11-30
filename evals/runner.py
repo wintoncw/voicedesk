@@ -6,7 +6,7 @@ well-formed and the runner works correctly.
 
 NOTE: Live agent testing is not implemented. To test real agent behavior,
 use the ElevenLabs Agent Testing UI or CLI:
-    elevenlabs convai agents test --agent-id <agent_id>
+    elevenlabs agents test <agent_id>
 
 Usage:
     # Run all scenarios in mock mode
@@ -168,7 +168,7 @@ class MockEvaluator:
     It verifies that scenarios are well-formed and the runner works correctly.
     Mock mode results do NOT indicate real agent performance.
 
-    For real agent evaluation, use --live mode with the ElevenLabs Agent Testing API.
+    For real agent evaluation, use the ElevenLabs CLI: elevenlabs agents test <agent_id>
     """
 
     def __init__(self) -> None:
@@ -336,7 +336,7 @@ def generate_scorecard(run: EvalRun, output_path: Path | None = None) -> str:
         mode_note = """
 > **⚠️ MOCK MODE**: These results test the evaluation framework, NOT the actual agent.
 > Mock mode verifies that scenarios are well-formed and the runner works correctly.
-> To evaluate real agent performance, use `--live` mode with the ElevenLabs Agent Testing API.
+> To evaluate real agent performance, use the ElevenLabs CLI: `elevenlabs agents test <agent_id>`.
 """
 
     lines = [

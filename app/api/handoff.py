@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.schemas import HandoffRequest, HandoffResponse
 from app.core.database import get_db
 from app.core.logging import get_logger
+from app.core.masking import mask_phone
 from app.core.security import ApiKeyDep
 
 router = APIRouter(tags=["handoff"])
@@ -37,7 +38,7 @@ async def log_handoff_request(
     logger.info(
         "handoff_requested",
         reason=request.reason,
-        customer_phone=request.customer_phone,
+        customer_phone=mask_phone(request.customer_phone),
         conversation_id=request.conversation_id,
         urgency=request.urgency,
     )

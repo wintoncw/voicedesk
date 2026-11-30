@@ -139,12 +139,12 @@ class TestRescheduleBookingEndpoint:
         )
         booking_id = create_response.json()["id"]
 
-        # Reschedule
+        # Reschedule (ownership via caller phone)
         new_time = future_datetime + timedelta(days=1)
         response = await async_client.patch(
             f"/bookings/{booking_id}",
             json={"new_starts_at": new_time.isoformat()},
-            headers=auth_headers,
+            headers={**auth_headers, "X-Caller-Phone": sample_customer.phone},
         )
 
         assert response.status_code == 200
@@ -177,11 +177,11 @@ class TestCancelBookingEndpoint:
         )
         booking_id = create_response.json()["id"]
 
-        # Cancel
+        # Cancel (ownership via caller phone)
         response = await async_client.delete(
             f"/bookings/{booking_id}",
             params={"reason": "Changed plans"},
-            headers=auth_headers,
+            headers={**auth_headers, "X-Caller-Phone": sample_customer.phone},
         )
 
         assert response.status_code == 200
@@ -217,7 +217,7 @@ class TestInvalidUUID:
         response = await async_client.patch(
             "/bookings/invalid-uuid-here",
             json={"new_starts_at": future_datetime.isoformat()},
-            headers=auth_headers,
+            headers={**auth_headers, "X-Caller-Phone": "+14155551234"},
         )
 
         assert response.status_code == 422
@@ -231,8 +231,29 @@ class TestInvalidUUID:
         """Test that invalid UUID on cancel returns 422."""
         response = await async_client.delete(
             "/bookings/xyz123",
-            headers=auth_headers,
+            headers={**auth_headers, "X-Caller-Phone": "+14155551234"},
         )
 
         assert response.status_code == 422
         assert response.json()["detail"]["error"] == "invalid_uuid"
+
+    async def test_create_booking_invalid_body_uuid(
+        self,
+        async_client: AsyncClient,
+        auth_headers: dict[str, str],
+        sample_service: Service,
+        sample_staff: Staff,
+        future_datetime: datetime,
+    ) -> None:
+        """Bad customer_id UUID in body returns 422, not 500."""
+        response = await async_client.post(
+            "/bookings",
+            json={
+                "customer_id": "not-a-uuid",
+                "service_id": sample_service.id,
+                "staff_id": sample_staff.id,
+                "starts_at": future_datetime.isoformat(),
+            },
+            headers=auth_headers,
+        )
+        assert response.status_code == 422
