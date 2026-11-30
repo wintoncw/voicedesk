@@ -2,7 +2,7 @@
 
 Voice AI receptionist built on [ElevenLabs Agents](https://elevenlabs.io/conversational-ai), designed for service businesses like clinics and salons.
 
-A caller rings your Twilio number and reaches an AI receptionist that can check availability, book appointments, reschedule or cancel existing bookings, answer FAQs, and hand off to human staff when needed.
+A caller rings your phone number (via Zadarma or any SIP provider), which routes through ElevenLabs' SIP trunk to an AI receptionist. The agent can check availability, book appointments, reschedule or cancel existing bookings, answer FAQs, and hand off to human staff when needed.
 
 ## Architecture
 
@@ -10,8 +10,8 @@ A caller rings your Twilio number and reaches an AI receptionist that can check 
 flowchart TB
     subgraph External["External Services"]
         Caller[📞 Caller]
-        Twilio[Twilio]
-        ElevenLabs[ElevenLabs Agents]
+        SIP[Zadarma SIP / PBX]
+        ElevenLabs[ElevenLabs Agents<br/>SIP Trunk]
     end
 
     subgraph VoiceDesk["VoiceDesk API"]
@@ -21,8 +21,8 @@ flowchart TB
         DB[(PostgreSQL)]
     end
 
-    Caller -->|Calls| Twilio
-    Twilio -->|Routes to| ElevenLabs
+    Caller -->|Calls +1-XXX-XXX-XXXX| SIP
+    SIP -->|SIP INVITE to<br/>sip.rtc.elevenlabs.io| ElevenLabs
     ElevenLabs -->|Tool webhooks| API
     ElevenLabs -->|Post-call webhook| API
 
@@ -43,6 +43,16 @@ flowchart TB
     ElevenLabs -.->|Calls| Tools
     Tools -.->|Via| API
 ```
+
+### Telephony Flow
+
+1. **Caller** dials your Zadarma virtual number
+2. **Zadarma PBX** forwards the call via SIP to ElevenLabs (`+NUMBER@sip.rtc.elevenlabs.io`)
+3. **ElevenLabs** handles speech-to-text, LLM reasoning, and text-to-speech
+4. **VoiceDesk API** processes tool calls (booking, lookup, etc.) via webhooks
+5. **Post-call webhook** delivers conversation transcript for CRM write-back
+
+See [docs/telephony-zadarma.md](docs/telephony-zadarma.md) for detailed setup instructions.
 
 ## Features
 
@@ -132,9 +142,12 @@ The API will be available at `http://localhost:8000`. Interactive docs at `/docs
 | `ELEVENLABS_API_KEY` | ElevenLabs API key | |
 | `ELEVENLABS_AGENT_ID` | ElevenLabs agent ID | |
 | `ELEVENLABS_WEBHOOK_SECRET` | Secret for webhook HMAC | |
-| `TWILIO_ACCOUNT_SID` | Twilio account SID | |
-| `TWILIO_AUTH_TOKEN` | Twilio auth token | |
-| `TWILIO_PHONE_NUMBER` | Twilio phone number | |
+| `SIP_PHONE_NUMBER` | Phone number in E.164 format | |
+| `SIP_PHONE_LABEL` | Human-readable label for number | |
+| `SIP_INBOUND_ALLOWED_IPS` | Comma-separated CIDRs for allowlisting | |
+| `ZADARMA_PBX_EXTENSION` | Zadarma PBX extension (e.g., 123456-100) | |
+| `ZADARMA_PBX_PASSWORD` | Zadarma PBX extension password | |
+| `TWILIO_*` | Optional Twilio config (see .env.example) | |
 | `BUSINESS_NAME` | Name for voice prompts | `VoiceDesk Demo Clinic` |
 | `BUSINESS_TIMEZONE` | Timezone for scheduling | `America/Los_Angeles` |
 | `SLOT_DURATION_MINUTES` | Default slot duration | `30` |
@@ -220,7 +233,8 @@ voicedesk/
 │   │   └── customer_service.py
 │   └── main.py            # App entry point
 ├── agent/                  # ElevenLabs agent config
-│   └── agent_config.py    # Agent definition as code
+│   ├── agent_config.py    # Agent definition as code
+│   └── register_sip_number.py  # SIP trunk registration
 ├── alembic/               # Database migrations
 │   └── versions/
 ├── evals/                 # Evaluation scenarios (Day 7)
@@ -230,6 +244,7 @@ voicedesk/
 ├── scripts/               # Utility scripts
 │   └── seed.py           # Sample data
 ├── docs/                  # Documentation
+│   └── telephony-zadarma.md  # Zadarma SIP setup guide
 ├── Dockerfile
 ├── docker-compose.yml
 ├── Makefile
@@ -244,12 +259,12 @@ This project follows a 10-day build plan for the ElevenLabs FDE application:
 |-----|------|--------|
 | 1-2 | Foundation: FastAPI, Postgres, booking API, CI | ✅ Done |
 | 3 | ElevenLabs agent and tool sync | 🔲 Next |
-| 4 | Twilio integration, Knowledge Base RAG, handoff | 🔲 |
+| 4 | Zadarma SIP integration, Knowledge Base RAG, handoff | 🔲 |
 | 5 | Post-call webhook with HMAC, CRM write-back | 🔲 |
 | 6 | Reliability: timeouts, retries, spoken errors | 🔲 |
 | 7 | 15 eval scenarios, scorecard, nightly CI | 🔲 |
 | 8 | OpenTelemetry traces, admin dashboard | 🔲 |
-| 9 | Deploy: secrets, Twilio signatures, rate limits | 🔲 |
+| 9 | Deploy: secrets, webhook signatures, rate limits | 🔲 |
 | 10 | README polish, demo video, eval scorecard | 🔲 |
 
 **Optional Week 2**: Outbound reminder calls, custom LLM integration.

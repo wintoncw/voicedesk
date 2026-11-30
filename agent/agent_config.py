@@ -3,8 +3,14 @@
 This module defines the voice agent and its tools programmatically,
 allowing version control and idempotent deployment.
 
+Telephony:
+    VoiceDesk uses ElevenLabs' SIP trunk support for telephony integration.
+    The primary path is Zadarma -> ElevenLabs SIP, but any SIP provider works.
+    See docs/telephony-zadarma.md for setup instructions.
+
 TODO: Implement when the ElevenLabs SDK agent creation API is confirmed.
 See: https://elevenlabs.io/docs/conversational-ai/
+See: https://elevenlabs.io/docs/eleven-agents/phone-numbers/sip-trunking/
 
 Current SDK version: elevenlabs >= 1.17.0
 """
@@ -214,8 +220,11 @@ async def sync_agent() -> str:
     # 2. Create or update agent with system prompt
     # 3. Register tool webhooks with authentication
     # 4. Configure post-call webhook
-    # 5. Set up Twilio phone number connection
+    # 5. Register SIP trunk phone number (see agent/register_sip_number.py)
     # 6. Return agent ID
+    #
+    # Note: Phone number registration is separate via register_sip_number.py
+    # which supports any SIP provider (Zadarma, Twilio, etc.)
 
     return settings.elevenlabs_agent_id or "placeholder-agent-id"
 

@@ -72,7 +72,17 @@ class Settings(BaseSettings):
     elevenlabs_agent_id: str = ""
     elevenlabs_webhook_secret: str = ""
 
-    # Twilio
+    # SIP Trunk / Telephony (provider-agnostic)
+    # Primary provider is Zadarma with SIP forwarding to ElevenLabs
+    sip_phone_number: str = ""  # E.164 format, e.g., +14155551234
+    sip_phone_label: str = ""  # Human-readable label for the number
+    sip_inbound_allowed_ips: str = ""  # Comma-separated CIDR blocks (optional)
+
+    # Zadarma-specific (for outbound calls via ElevenLabs)
+    zadarma_pbx_extension: str = ""  # e.g., "123456-100"
+    zadarma_pbx_password: str = ""  # PBX extension password
+
+    # Twilio (optional alternative provider)
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""
     twilio_phone_number: str = ""
