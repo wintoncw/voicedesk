@@ -257,3 +257,4 @@ class TestInvalidUUID:
             headers=auth_headers,
         )
         assert response.status_code == 422
+        assert response.json()["error"] == "validation_error"

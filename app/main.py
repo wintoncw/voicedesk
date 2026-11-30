@@ -71,9 +71,21 @@ def create_app() -> FastAPI:
         request: Request,
         exc: RequestValidationError,
     ) -> JSONResponse:
-        """Handle validation errors with voice-friendly messages."""
-        errors = exc.errors()
-        first_error = errors[0] if errors else {}
+        """Handle validation errors with voice-friendly messages.
+
+        Sanitizes error details so non-JSON-serializable objects (e.g. ValueError
+        in pydantic ctx) never reach the response or logs as input echoes.
+        """
+        raw_errors = exc.errors()
+        first_error = raw_errors[0] if raw_errors else {}
+        safe_errors = [
+            {
+                "loc": list(err.get("loc", ())),
+                "msg": str(err.get("msg", "")),
+                "type": str(err.get("type", "")),
+            }
+            for err in raw_errors
+        ]
 
         return JSONResponse(
             status_code=422,
@@ -81,7 +93,7 @@ def create_app() -> FastAPI:
                 "error": "validation_error",
                 "message": f"Invalid request: {first_error.get('msg', 'unknown error')}",
                 "spoken": "I didn't understand that request. Could you try again?",
-                "details": {"errors": errors},
+                "details": {"errors": safe_errors},
             },
         )
 

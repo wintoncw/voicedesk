@@ -7,6 +7,7 @@ These catch bugs that unit tests miss when fixtures share one session
 from collections.abc import AsyncGenerator
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest_asyncio
@@ -62,17 +63,18 @@ async def seeded_service_staff(
 ) -> dict[str, str]:
     """Seed service and staff in a committed session, return their IDs."""
     _, session_maker = real_session_client
+    suffix = uuid4().hex[:8]
     async with session_maker() as session:
         service = Service(
-            name="Integration Consultation",
+            name=f"Integration Consultation {suffix}",
             description="Integration test service",
             duration_minutes=30,
             price=100.00,
             is_active=True,
         )
         staff = Staff(
-            name="Dr. Integration",
-            email="dr.integration@example.com",
+            name=f"Dr. Integration {suffix}",
+            email=f"dr.integration.{suffix}@example.com",
             is_active=True,
             working_hours={
                 "monday": [{"start": "09:00", "end": "17:00"}],
@@ -87,7 +89,12 @@ async def seeded_service_staff(
         session.add(service)
         session.add(staff)
         await session.commit()
-        return {"service_id": service.id, "staff_id": staff.id}
+        return {
+            "service_id": service.id,
+            "staff_id": staff.id,
+            "service_name": service.name,
+            "staff_name": staff.name,
+        }
 
 
 class TestNewCallerBookingFlow:
@@ -109,21 +116,20 @@ class TestNewCallerBookingFlow:
         starts_at = (datetime.now(tz) + timedelta(days=2)).replace(
             hour=10, minute=0, second=0, microsecond=0
         )
+        phone = f"+1415555{uuid4().hex[:4]}"
 
-        # Step 1: create a new customer (no prior bookings)
         create_resp = await client.post(
             "/customers",
             json={
                 "name": "Brand New Caller",
-                "phone": "+14155559876",
-                "email": "newcaller@example.com",
+                "phone": phone,
+                "email": f"newcaller-{uuid4().hex[:6]}@example.com",
             },
             headers=auth_headers,
         )
         assert create_resp.status_code == 201, create_resp.text
         customer_id = create_resp.json()["customer_id"]
 
-        # Step 2: create their first booking — this is the N2 path
         booking_resp = await client.post(
             "/bookings",
             json={
@@ -140,8 +146,8 @@ class TestNewCallerBookingFlow:
         assert data["customer_id"] == customer_id
         assert data["status"] == "confirmed"
         assert data["customer_name"] == "Brand New Caller"
-        assert data["service_name"] == "Integration Consultation"
-        assert data["staff_name"] == "Dr. Integration"
+        assert data["service_name"] == seeded_service_staff["service_name"]
+        assert data["staff_name"] == seeded_service_staff["staff_name"]
 
     async def test_body_invalid_uuid_returns_422(
         self,
@@ -168,6 +174,7 @@ class TestNewCallerBookingFlow:
         )
 
         assert response.status_code == 422
+        assert response.json()["error"] == "validation_error"
 
 
 class TestBookingOwnership:
@@ -185,10 +192,11 @@ class TestBookingOwnership:
         starts_at = (datetime.now(tz) + timedelta(days=3)).replace(
             hour=14, minute=0, second=0, microsecond=0
         )
+        phone = f"+1415555{uuid4().hex[:4]}"
 
         create_resp = await client.post(
             "/customers",
-            json={"name": "Owner", "phone": "+14155551111"},
+            json={"name": "Owner", "phone": phone},
             headers=auth_headers,
         )
         customer_id = create_resp.json()["customer_id"]
@@ -206,17 +214,15 @@ class TestBookingOwnership:
         assert booking_resp.status_code == 201, booking_resp.text
         booking_id = booking_resp.json()["id"]
 
-        # Wrong phone → 403
         wrong = await client.delete(
             f"/bookings/{booking_id}",
             headers={**auth_headers, "X-Caller-Phone": "+14155559999"},
         )
         assert wrong.status_code == 403
 
-        # Matching phone → 200
         ok = await client.delete(
             f"/bookings/{booking_id}",
-            headers={**auth_headers, "X-Caller-Phone": "+14155551111"},
+            headers={**auth_headers, "X-Caller-Phone": phone},
         )
         assert ok.status_code == 200
         assert ok.json()["status"] == "cancelled"
@@ -234,10 +240,11 @@ class TestBookingOwnership:
             hour=10, minute=0, second=0, microsecond=0
         )
         new_time = starts_at + timedelta(hours=2)
+        phone = f"+1415555{uuid4().hex[:4]}"
 
         create_resp = await client.post(
             "/customers",
-            json={"name": "Reschedule Owner", "phone": "+14155552222"},
+            json={"name": "Reschedule Owner", "phone": phone},
             headers=auth_headers,
         )
         customer_id = create_resp.json()["customer_id"]
@@ -265,6 +272,6 @@ class TestBookingOwnership:
         allowed = await client.patch(
             f"/bookings/{booking_id}",
             json={"new_starts_at": new_time.isoformat()},
-            headers={**auth_headers, "X-Caller-Phone": "+14155552222"},
+            headers={**auth_headers, "X-Caller-Phone": phone},
         )
         assert allowed.status_code == 200
