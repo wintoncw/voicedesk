@@ -1,0 +1,56 @@
+# Fly.io deployment configuration for VoiceDesk API
+# https://fly.io/docs/reference/configuration/
+
+app = "voicedesk"
+primary_region = "sjc"  # San Jose, low latency to West Coast
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8000"
+  APP_ENV = "production"
+  DEBUG = "false"
+  # Database URL set via secrets: fly secrets set POSTGRES_HOST=...
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = true
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [http_service.concurrency]
+    type = "connections"
+    hard_limit = 100
+    soft_limit = 80
+
+  # Health check configuration
+  [http_service.checks.health]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+    path = "/healthz"
+    protocol = "http"
+
+# Production-ready machine configuration
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1
+
+# Statics (if serving static files)
+# [[statics]]
+#   guest_path = "/app/static"
+#   url_prefix = "/static"
+
+# Multi-region deployment for global latency (optional)
+# [http_service.regions]
+#   primary = ["sjc"]
+#   secondary = ["iad", "ams"]
+
+# Database attachment (if using Fly Postgres)
+# [mounts]
+#   source = "voicedesk_data"
+#   destination = "/data"
