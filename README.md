@@ -207,6 +207,8 @@ docker compose exec api python scripts/seed.py
 curl http://localhost:8000/healthz
 ```
 
+The Compose Postgres is exposed on host port **5433** (not 5432), so it can run alongside a Postgres already installed on your machine. To connect from your host (psql, a GUI, or `make migrate`), use `localhost:5433` and set `POSTGRES_PORT=5433` in `.env`. Inside Compose, the API still reaches it at `postgres:5432`.
+
 ### Option 2: Local Development
 
 ```bash
@@ -241,7 +243,7 @@ The API will be available at `http://localhost:8000`. Interactive docs at `/docs
 | `DEBUG` | Enable debug mode | `false` |
 | `LOG_LEVEL` | Logging level | `INFO` |
 | `POSTGRES_HOST` | PostgreSQL host | `localhost` |
-| `POSTGRES_PORT` | PostgreSQL port | `5432` |
+| `POSTGRES_PORT` | PostgreSQL port (use `5433` for the Docker Compose database) | `5432` |
 | `POSTGRES_USER` | Database user | `voicedesk` |
 | `POSTGRES_PASSWORD` | Database password | (required) |
 | `POSTGRES_DB` | Database name | `voicedesk` |
