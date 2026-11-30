@@ -1,0 +1,19 @@
+# Gitleaks configuration
+# https://github.com/gitleaks/gitleaks
+
+title = "VoiceDesk Gitleaks Config"
+
+[allowlist]
+description = "Global allowlist for demo/example values"
+# Allow obvious placeholder/demo values in regex patterns
+regexes = [
+    '''voicedesk-demo-key''',
+    '''test-secret-key''',
+    '''test-webhook-secret''',
+    '''<your-api-key>''',
+    '''xxx-xxx-xxx''',
+]
+# Allow paths that are example/template files
+paths = [
+    '''\.example$''',
+]
