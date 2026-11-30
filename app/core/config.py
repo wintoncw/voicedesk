@@ -1,0 +1,90 @@
+"""Application configuration using Pydantic settings."""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import PostgresDsn, computed_field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # Application
+    app_name: str = "VoiceDesk"
+    app_env: Literal["development", "staging", "production"] = "development"
+    debug: bool = False
+    log_level: str = "INFO"
+
+    # Server
+    host: str = "0.0.0.0"
+    port: int = 8000
+
+    # Database
+    postgres_host: str = "localhost"
+    postgres_port: int = 5432
+    postgres_user: str = "voicedesk"
+    postgres_password: str = "voicedesk"
+    postgres_db: str = "voicedesk"
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def database_url(self) -> str:
+        """Construct async database URL."""
+        return str(
+            PostgresDsn.build(
+                scheme="postgresql+asyncpg",
+                username=self.postgres_user,
+                password=self.postgres_password,
+                host=self.postgres_host,
+                port=self.postgres_port,
+                path=self.postgres_db,
+            )
+        )
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def sync_database_url(self) -> str:
+        """Construct sync database URL for Alembic migrations."""
+        return str(
+            PostgresDsn.build(
+                scheme="postgresql+psycopg2",
+                username=self.postgres_user,
+                password=self.postgres_password,
+                host=self.postgres_host,
+                port=self.postgres_port,
+                path=self.postgres_db,
+            )
+        )
+
+    # Security
+    api_secret_key: str = "change-me-in-production"
+
+    # ElevenLabs
+    elevenlabs_api_key: str = ""
+    elevenlabs_agent_id: str = ""
+    elevenlabs_webhook_secret: str = ""
+
+    # Twilio
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_phone_number: str = ""
+
+    # Business settings
+    business_name: str = "VoiceDesk Demo Clinic"
+    business_timezone: str = "America/Los_Angeles"
+    slot_duration_minutes: int = 30
+    booking_window_days: int = 14
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Get cached settings instance."""
+    return Settings()

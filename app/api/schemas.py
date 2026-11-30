@@ -1,0 +1,99 @@
+"""Pydantic schemas for API requests and responses."""
+
+from datetime import datetime
+from typing import Annotated, Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class AvailabilitySlot(BaseModel):
+    """An available time slot."""
+
+    staff_id: str
+    staff_name: str
+    starts_at: datetime
+    ends_at: datetime
+    duration_minutes: int
+
+
+class AvailabilityResponse(BaseModel):
+    """Response for availability query."""
+
+    slots: list[AvailabilitySlot]
+    service_id: str | None = None
+    days_checked: int
+
+
+class BookingCreate(BaseModel):
+    """Request to create a booking."""
+
+    customer_id: str
+    service_id: str
+    staff_id: str
+    starts_at: datetime
+    notes: str | None = None
+
+
+class BookingReschedule(BaseModel):
+    """Request to reschedule a booking."""
+
+    new_starts_at: datetime
+    new_staff_id: str | None = None
+
+
+class BookingResponse(BaseModel):
+    """Booking response with related info."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    customer_id: str
+    service_id: str
+    staff_id: str
+    starts_at: datetime
+    ends_at: datetime
+    status: str
+    notes: str | None = None
+    created_at: datetime
+
+    customer_name: str | None = None
+    service_name: str | None = None
+    staff_name: str | None = None
+
+
+class CustomerLookupResponse(BaseModel):
+    """Customer lookup response."""
+
+    customer_id: str
+    name: str
+    phone: str
+    email: str | None = None
+    preferred_language: str
+    notes: str | None = None
+    upcoming_bookings: list[dict[str, Any]]
+
+
+class HandoffRequest(BaseModel):
+    """Request to hand off to human agent."""
+
+    reason: str | None = None
+    customer_phone: str | None = None
+    conversation_id: str | None = None
+    urgency: Annotated[str, Field(pattern=r"^(low|normal|high)$")] = "normal"
+
+
+class HandoffResponse(BaseModel):
+    """Response acknowledging handoff request."""
+
+    status: str = "handoff_initiated"
+    message: str = "Transferring to a staff member"
+    queue_position: int | None = None
+
+
+class ErrorResponse(BaseModel):
+    """Structured error response for voice agents."""
+
+    error: str
+    message: str
+    spoken: str | None = None
+    details: dict[str, Any] | None = None
