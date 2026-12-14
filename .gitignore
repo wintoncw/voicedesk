@@ -80,3 +80,6 @@ CLAUDE.md
 
 # uv
 .python-version
+
+# Verification harness state and evidence (.claude/skills/verify-voicedesk)
+.verify/
